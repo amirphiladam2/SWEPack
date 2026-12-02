@@ -40,6 +40,45 @@ export function SubmitResourceForm() {
   const [isTitleEdited, setIsTitleEdited] = useState(false);
   const [isDescriptionEdited, setIsDescriptionEdited] = useState(false);
 
+  if (!isReady) {
+    return (
+      <div className="grid min-h-48 place-items-center rounded-xl border border-dashed border-[var(--line)] text-sm text-[var(--muted)]" role="status">
+        Checking your account…
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return (
+      <div className="mx-auto max-w-xl rounded-xl border border-[var(--line)] bg-[var(--surface)] p-8 text-center shadow-sm">
+        <h2 className="text-xl font-bold tracking-tight">
+          {sessionError ? "Could not check your sign-in" : "Sign in to submit a resource"}
+        </h2>
+        <p className="mt-3 text-sm text-[var(--muted)]">
+          {sessionError
+            ? sessionError
+            : "Resource submissions are linked to your account so you can manage them."}
+        </p>
+        {sessionError ? (
+          <button
+            className="mt-6 inline-flex h-10 items-center justify-center rounded-lg bg-[var(--blue)] px-4 text-xs font-semibold text-white hover:opacity-90"
+            onClick={() => void refresh()}
+            type="button"
+          >
+            Try again
+          </button>
+        ) : (
+          <Link
+            className="mt-6 inline-flex h-10 items-center justify-center rounded-lg bg-[var(--blue)] px-4 text-xs font-semibold text-white hover:opacity-90"
+            href="/login"
+          >
+            Sign in
+          </Link>
+        )}
+      </div>
+    );
+  }
+
   async function populateFromUrl() {
     if (!url.trim() || !/^https?:\/\//i.test(url.trim())) return;
     setMetadataStatus("loading");
@@ -54,9 +93,7 @@ export function SubmitResourceForm() {
     } catch (requestError) {
       setMetadataStatus("error");
       setMetadataMessage(
-        requestError instanceof ApiError
-          ? requestError.message
-          : "We couldn't fetch details for this URL.",
+        `${requestError instanceof ApiError ? requestError.message : "We couldn't fetch details for this URL."} You can still enter the details manually and submit.`,
       );
     }
   }
