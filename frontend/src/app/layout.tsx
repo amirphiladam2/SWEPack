@@ -23,7 +23,7 @@ export const metadata: Metadata = {
     description: "A carefully organized library of software resources.",
     images: [
       {
-        url: "/og-image.jpg",
+        url: "/og-image.png",
         width: 1200,
         height: 630,
         alt: "SWEPack developer resource library",
@@ -36,7 +36,7 @@ export const metadata: Metadata = {
     description: "A carefully organized library of software resources.",
     images: [
       {
-        url: "/og-image.jpg",
+        url: "/og-image.png",
         alt: "SWEPack developer resource library",
       },
     ],
