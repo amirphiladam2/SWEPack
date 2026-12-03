@@ -75,8 +75,14 @@ register(
 );
 
 const {
+  applyInitialEmailActionResult,
+  applyPasswordResetFailure,
+  clearRetryableSubmitError,
+  createInitialEmailActionState,
   executeFirebaseEmailAction,
+  getEmailActionViewModel,
   parseFirebaseEmailAction,
+  runEmailActionOnce,
   validateContinueUrl,
 } = await import("./firebase-email-action");
 
@@ -486,5 +492,207 @@ describe("Firebase email action parsing and execution", () => {
       unknownVerifyError.message,
       "This Firebase email verification link is invalid or expired.",
     );
+  });
+});
+
+describe("Firebase email action UI state machine and recovery transitions", () => {
+  it("hides password form when mode=resetPassword has missing or invalid/expired oobCode", async () => {
+    const missingCodeResult = await executeFirebaseEmailAction(
+      parseFirebaseEmailAction("?mode=resetPassword", "", "https://swepack.vercel.app"),
+      {
+        applyActionCode: async () => {},
+        verifyPasswordResetCode: async () => {},
+      },
+    );
+    const missingState = applyInitialEmailActionResult(
+      createInitialEmailActionState(),
+      missingCodeResult,
+    );
+    const missingView = getEmailActionViewModel(missingState);
+    assert.equal(missingView.screen, "error");
+    assert.equal(missingView.showRequestNewResetLink, true);
+    assert.equal(missingView.continueHref, "/login");
+
+    const invalidCodeResult = await executeFirebaseEmailAction(
+      parseFirebaseEmailAction(
+        "?mode=resetPassword&oobCode=bad-code&continueUrl=https%3A%2F%2Fswepack-preview.vercel.app%2Flogin",
+        "",
+        "https://swepack.vercel.app",
+      ),
+      {
+        applyActionCode: async () => {},
+        verifyPasswordResetCode: async () => {
+          throw Object.assign(new Error("Expired"), {
+            code: "auth/expired-action-code",
+          });
+        },
+      },
+    );
+    const invalidState = applyInitialEmailActionResult(
+      createInitialEmailActionState(),
+      invalidCodeResult,
+    );
+    const invalidView = getEmailActionViewModel(invalidState);
+    assert.equal(invalidView.screen, "error");
+    assert.equal(invalidView.showRequestNewResetLink, true);
+    assert.equal(
+      invalidView.continueHref,
+      "https://swepack-preview.vercel.app/login",
+    );
+  });
+
+  it("shows password form only after validated reset oobCode or legacy hash token", async () => {
+    const initial = createInitialEmailActionState();
+    assert.equal(getEmailActionViewModel(initial).screen, "loading");
+
+    const validResetResult = await executeFirebaseEmailAction(
+      parseFirebaseEmailAction(
+        "?mode=resetPassword&oobCode=valid-reset-code",
+        "",
+        "https://swepack.vercel.app",
+      ),
+      {
+        applyActionCode: async () => {},
+        verifyPasswordResetCode: async () => "user@example.com",
+      },
+    );
+    const validResetState = applyInitialEmailActionResult(initial, validResetResult);
+    assert.equal(getEmailActionViewModel(validResetState).screen, "form");
+    assert.equal(validResetState.actionCode, "valid-reset-code");
+
+    const legacyResult = await executeFirebaseEmailAction(
+      parseFirebaseEmailAction("", "#token=legacy-123", "https://swepack.vercel.app"),
+      {
+        applyActionCode: async () => {},
+        verifyPasswordResetCode: async () => {},
+      },
+    );
+    const legacyState = applyInitialEmailActionResult(initial, legacyResult);
+    assert.equal(getEmailActionViewModel(legacyState).screen, "form");
+    assert.equal(legacyState.token, "legacy-123");
+  });
+
+  it("never renders password form for mode=verifyEmail success or failure", async () => {
+    const verifySuccess = applyInitialEmailActionResult(
+      createInitialEmailActionState(),
+      await executeFirebaseEmailAction(
+        parseFirebaseEmailAction(
+          "?mode=verifyEmail&oobCode=ok-code&continueUrl=%2Flogin",
+          "",
+          "https://swepack.vercel.app",
+        ),
+        {
+          applyActionCode: async () => {},
+          verifyPasswordResetCode: async () => {},
+        },
+      ),
+    );
+    const successView = getEmailActionViewModel(verifySuccess);
+    assert.equal(successView.screen, "success");
+    assert.equal(successView.continueLabel, "Continue to sign in");
+    assert.equal(successView.showRequestNewResetLink, false);
+
+    const verifyFailure = applyInitialEmailActionResult(
+      createInitialEmailActionState(),
+      await executeFirebaseEmailAction(
+        parseFirebaseEmailAction(
+          "?mode=verifyEmail&oobCode=bad-code",
+          "",
+          "https://swepack.vercel.app",
+        ),
+        {
+          applyActionCode: async () => {
+            throw Object.assign(new Error("Invalid"), {
+              code: "auth/invalid-action-code",
+            });
+          },
+          verifyPasswordResetCode: async () => {},
+        },
+      ),
+    );
+    const failureView = getEmailActionViewModel(verifyFailure);
+    assert.equal(failureView.screen, "error");
+    assert.equal(failureView.continueLabel, "Go to sign in");
+    assert.equal(failureView.showRequestNewResetLink, false);
+  });
+
+  it("recovers from mismatch, weak-password, and transient API errors while locking expired submit codes", () => {
+    const baseValidState = applyInitialEmailActionResult(
+      createInitialEmailActionState(),
+      {
+        ok: true,
+        mode: "resetPassword",
+        actionCode: "valid-code",
+        continueUrl: null,
+      },
+    );
+
+    const weakState = applyPasswordResetFailure(
+      baseValidState,
+      Object.assign(new Error("Weak password"), { code: "auth/weak-password" }),
+      false,
+    );
+    assert.equal(weakState.actionCode, "valid-code");
+    assert.equal(getEmailActionViewModel(weakState).screen, "form");
+    assert.match(weakState.error, /stronger password/i);
+
+    const recoveredState = clearRetryableSubmitError(weakState);
+    assert.equal(recoveredState.error, "");
+    assert.equal(getEmailActionViewModel(recoveredState).screen, "form");
+
+    const transientLegacyState = applyPasswordResetFailure(
+      applyInitialEmailActionResult(createInitialEmailActionState(), {
+        ok: true,
+        mode: "legacyReset",
+        token: "legacy-tok",
+        continueUrl: null,
+      }),
+      new Error("Temporary server error"),
+      true,
+    );
+    assert.equal(transientLegacyState.token, "legacy-tok");
+    assert.equal(getEmailActionViewModel(transientLegacyState).screen, "form");
+    assert.equal(clearRetryableSubmitError(transientLegacyState).error, "");
+
+    const expiredSubmitState = applyPasswordResetFailure(
+      baseValidState,
+      Object.assign(new Error("Expired"), { code: "auth/expired-action-code" }),
+      false,
+    );
+    assert.equal(expiredSubmitState.actionCode, "");
+    assert.equal(getEmailActionViewModel(expiredSubmitState).screen, "error");
+    assert.equal(clearRetryableSubmitError(expiredSubmitState).error, expiredSubmitState.error);
+  });
+
+  it("executes initial Firebase action only once across StrictMode double-mounts", async () => {
+    const ref: Parameters<typeof runEmailActionOnce>[0] = { current: null };
+    let applyCount = 0;
+
+    const mountEffect = () =>
+      runEmailActionOnce(ref, () =>
+        executeFirebaseEmailAction(
+          parseFirebaseEmailAction(
+            "?mode=verifyEmail&oobCode=strict-code",
+            "",
+            "https://swepack.vercel.app",
+          ),
+          {
+            applyActionCode: async () => {
+              applyCount += 1;
+            },
+            verifyPasswordResetCode: async () => {},
+          },
+        ),
+      );
+
+    const [firstResult, secondResult] = await Promise.all([
+      mountEffect(),
+      mountEffect(),
+    ]);
+
+    assert.equal(applyCount, 1);
+    assert.deepEqual(firstResult, secondResult);
+    assert.equal(firstResult.ok, true);
+    assert.equal(firstResult.mode, "verifyEmail");
   });
 });

@@ -13,10 +13,16 @@ import {
 } from "firebase/auth";
 import { getFirebaseAuth } from "@/lib/firebase";
 import {
+  applyInitialEmailActionResult,
+  applyPasswordResetFailure,
+  clearRetryableSubmitError,
+  createInitialEmailActionState,
   type EmailActionExecutionResult,
-  type EmailActionKind,
+  type EmailActionViewState,
   executeFirebaseEmailAction,
+  getEmailActionViewModel,
   parseFirebaseEmailAction,
+  runEmailActionOnce,
 } from "@/lib/firebase-email-action";
 
 function ContinueActionLink({
@@ -43,18 +49,11 @@ function ContinueActionLink({
 }
 
 function ResetPasswordForm() {
-  const [actionMode, setActionMode] = useState<EmailActionKind | "legacyReset">(
-    "resetPassword",
+  const [actionState, setActionState] = useState<EmailActionViewState>(
+    createInitialEmailActionState,
   );
-  const [token, setToken] = useState("");
-  const [actionCode, setActionCode] = useState("");
-  const [continueUrl, setContinueUrl] = useState<string | null>(null);
-  const [isTokenReady, setIsTokenReady] = useState(false);
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
   const initialActionRef = useRef<Promise<EmailActionExecutionResult> | null>(
     null,
   );
@@ -62,7 +61,7 @@ function ResetPasswordForm() {
   useEffect(() => {
     let active = true;
 
-    if (!initialActionRef.current) {
+    const actionPromise = runEmailActionOnce(initialActionRef, () => {
       const parsed = parseFirebaseEmailAction(
         window.location.search,
         window.location.hash,
@@ -70,53 +69,18 @@ function ResetPasswordForm() {
       );
       window.history.replaceState(null, "", window.location.pathname);
 
-      initialActionRef.current = executeFirebaseEmailAction(parsed, {
+      return executeFirebaseEmailAction(parsed, {
         applyActionCode: (oobCode) => applyActionCode(getFirebaseAuth(), oobCode),
         verifyPasswordResetCode: (oobCode) =>
           verifyPasswordResetCode(getFirebaseAuth(), oobCode),
       });
-    }
+    });
 
-    void initialActionRef.current.then((result) => {
+    void actionPromise.then((result) => {
       if (!active) {
         return;
       }
-
-      setActionMode(result.mode);
-      setContinueUrl(result.continueUrl);
-
-      if (!result.ok) {
-        setToken("");
-        setActionCode("");
-        setMessage("");
-        setError(result.message);
-        setIsTokenReady(true);
-        return;
-      }
-
-      if (result.mode === "verifyEmail") {
-        setToken("");
-        setActionCode("");
-        setError("");
-        setMessage(result.message);
-        setIsTokenReady(true);
-        return;
-      }
-
-      if (result.mode === "resetPassword") {
-        setToken("");
-        setActionCode(result.actionCode);
-        setError("");
-        setMessage("");
-        setIsTokenReady(true);
-        return;
-      }
-
-      setToken(result.token);
-      setActionCode("");
-      setError("");
-      setMessage("");
-      setIsTokenReady(true);
+      setActionState((prev) => applyInitialEmailActionResult(prev, result));
     });
 
     return () => {
@@ -127,94 +91,93 @@ function ResetPasswordForm() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (password !== confirmation) {
-      setError("Passwords do not match.");
+      setActionState((prev) => ({
+        ...prev,
+        error: "Passwords do not match.",
+      }));
       return;
     }
 
-    setIsSubmitting(true);
-    setError("");
+    setActionState((prev) => ({
+      ...prev,
+      isSubmitting: true,
+      error: "",
+    }));
     try {
       let response: { message: string };
-      if (actionCode) {
-        await confirmPasswordReset(getFirebaseAuth(), actionCode, password);
+      if (actionState.actionCode) {
+        await confirmPasswordReset(
+          getFirebaseAuth(),
+          actionState.actionCode,
+          password,
+        );
         response = {
           message: "Your password has been reset. You can now sign in.",
         };
       } else {
-        response = await resetPassword(token, password);
+        response = await resetPassword(actionState.token, password);
       }
-      setMessage(response.message);
+      setActionState((prev) => ({
+        ...prev,
+        message: response.message,
+        error: "",
+      }));
     } catch (requestError) {
-      if (requestError instanceof ApiError) {
-        setError(requestError.message);
-      } else {
-        const errorCode =
-          typeof (requestError as { code?: unknown })?.code === "string"
-            ? (requestError as { code: string }).code
-            : "";
-        if (errorCode === "auth/weak-password") {
-          setError("Please choose a stronger password with at least 8 characters.");
-        } else if (
-          errorCode === "auth/expired-action-code" ||
-          errorCode === "auth/invalid-action-code"
-        ) {
-          setActionCode("");
-          setError(
-            "This Firebase password reset link is invalid or has expired. Please request a new reset link.",
-          );
-        } else {
-          setError("We couldn't reset your password. Please try again.");
-        }
-      }
+      setActionState((prev) =>
+        applyPasswordResetFailure(
+          prev,
+          requestError,
+          requestError instanceof ApiError,
+        ),
+      );
     } finally {
-      setIsSubmitting(false);
+      setActionState((prev) => ({
+        ...prev,
+        isSubmitting: false,
+      }));
     }
   }
 
-  const continueHref = continueUrl ?? "/login";
-  const isVerifyEmail = actionMode === "verifyEmail";
-  const isUnsupported = actionMode === "unsupported";
-  const heading = isVerifyEmail
-    ? "Verify your email"
-    : isUnsupported
-      ? "Unsupported action link"
-      : "Set a new password";
-  const subtitle = isVerifyEmail
-    ? "Confirming your email address."
-    : isUnsupported
-      ? "We could not process this email link."
-      : "Choose a new password with at least 8 characters.";
-  const loadingMessage = isVerifyEmail
-    ? "Checking your verification link…"
-    : "Checking your reset link…";
+  const view = getEmailActionViewModel(actionState);
 
   return (
     <main className="mx-auto w-full max-w-[520px] flex-1 px-5 py-12 sm:px-8 sm:py-20">
       <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-6 shadow-sm sm:p-8">
-        <h1 className="text-2xl font-bold tracking-tight">{heading}</h1>
-        <p className="mt-3 text-sm text-[var(--muted)]">{subtitle}</p>
-        {!isTokenReady ? (
+        <h1 className="text-2xl font-bold tracking-tight">{view.heading}</h1>
+        <p className="mt-3 text-sm text-[var(--muted)]">{view.subtitle}</p>
+        {view.screen === "loading" ? (
           <p className="mt-6 text-sm text-[var(--muted)]" role="status">
-            {loadingMessage}
+            {view.loadingMessage}
           </p>
-        ) : message ? (
+        ) : view.screen === "success" ? (
           <div className="mt-6">
             <p className="rounded-lg bg-green-50 p-3 text-xs text-green-700" role="status">
-              {message}
+              {actionState.message}
             </p>
             <ContinueActionLink
-              href={continueHref}
-              label={isVerifyEmail ? "Continue to sign in" : "Go to sign in"}
+              href={view.continueHref}
+              label={view.continueLabel}
             />
           </div>
-        ) : isVerifyEmail || isUnsupported ? (
+        ) : view.screen === "error" ? (
           <div className="mt-6">
-            {error && (
+            {actionState.error && (
               <p className="rounded-lg bg-red-50 p-3 text-xs text-red-700" role="alert">
-                {error}
+                {actionState.error}
               </p>
             )}
-            <ContinueActionLink href={continueHref} label="Go to sign in" />
+            {view.showRequestNewResetLink && (
+              <Link
+                className="mt-4 block text-center text-xs font-semibold text-[var(--blue)]"
+                href="/forgot-password"
+              >
+                Request a new reset link
+              </Link>
+            )}
+            <ContinueActionLink
+              href={view.continueHref}
+              label={view.continueLabel}
+            />
           </div>
         ) : (
           <form className="mt-6" onSubmit={handleSubmit}>
@@ -228,9 +191,7 @@ function ResetPasswordForm() {
                 value={password}
                 onChange={(event) => {
                   setPassword(event.target.value);
-                  if (error && (token || actionCode)) {
-                    setError("");
-                  }
+                  setActionState(clearRetryableSubmitError);
                 }}
                 required
               />
@@ -245,16 +206,21 @@ function ResetPasswordForm() {
                 value={confirmation}
                 onChange={(event) => {
                   setConfirmation(event.target.value);
-                  if (error && (token || actionCode)) {
-                    setError("");
-                  }
+                  setActionState(clearRetryableSubmitError);
                 }}
                 required
               />
             </label>
-            {error && <p className="mt-4 rounded-lg bg-red-50 p-3 text-xs text-red-700" role="alert">{error}</p>}
-            <button className="mt-6 h-10 w-full rounded-lg bg-[var(--blue)] px-4 text-xs font-semibold text-white hover:opacity-90" disabled={isSubmitting || (!token && !actionCode)}>
-              {isSubmitting ? "Resetting…" : "Reset password"}
+            {actionState.error && (
+              <p className="mt-4 rounded-lg bg-red-50 p-3 text-xs text-red-700" role="alert">
+                {actionState.error}
+              </p>
+            )}
+            <button
+              className="mt-6 h-10 w-full rounded-lg bg-[var(--blue)] px-4 text-xs font-semibold text-white hover:opacity-90"
+              disabled={actionState.isSubmitting}
+            >
+              {actionState.isSubmitting ? "Resetting…" : "Reset password"}
             </button>
           </form>
         )}

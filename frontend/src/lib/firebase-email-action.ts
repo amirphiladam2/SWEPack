@@ -356,3 +356,215 @@ export async function executeFirebaseEmailAction(
     };
   }
 }
+
+export type EmailActionViewState = {
+  actionMode: EmailActionKind | "legacyReset";
+  token: string;
+  actionCode: string;
+  continueUrl: string | null;
+  isTokenReady: boolean;
+  message: string;
+  error: string;
+  isSubmitting: boolean;
+};
+
+export type EmailActionViewModel = {
+  screen: "loading" | "success" | "error" | "form";
+  heading: string;
+  subtitle: string;
+  loadingMessage: string;
+  continueHref: string;
+  continueLabel: string;
+  showRequestNewResetLink: boolean;
+};
+
+export function createInitialEmailActionState(): EmailActionViewState {
+  return {
+    actionMode: "resetPassword",
+    token: "",
+    actionCode: "",
+    continueUrl: null,
+    isTokenReady: false,
+    message: "",
+    error: "",
+    isSubmitting: false,
+  };
+}
+
+export function runEmailActionOnce(
+  ref: { current: Promise<EmailActionExecutionResult> | null },
+  execute: () => Promise<EmailActionExecutionResult>,
+): Promise<EmailActionExecutionResult> {
+  if (!ref.current) {
+    ref.current = execute();
+  }
+  return ref.current;
+}
+
+export function applyInitialEmailActionResult(
+  state: EmailActionViewState,
+  result: EmailActionExecutionResult,
+): EmailActionViewState {
+  if (!result.ok) {
+    return {
+      ...state,
+      actionMode: result.mode,
+      continueUrl: result.continueUrl,
+      token: "",
+      actionCode: "",
+      message: "",
+      error: result.message,
+      isTokenReady: true,
+    };
+  }
+
+  if (result.mode === "verifyEmail") {
+    return {
+      ...state,
+      actionMode: "verifyEmail",
+      continueUrl: result.continueUrl,
+      token: "",
+      actionCode: "",
+      error: "",
+      message: result.message,
+      isTokenReady: true,
+    };
+  }
+
+  if (result.mode === "resetPassword") {
+    return {
+      ...state,
+      actionMode: "resetPassword",
+      continueUrl: result.continueUrl,
+      token: "",
+      actionCode: result.actionCode,
+      error: "",
+      message: "",
+      isTokenReady: true,
+    };
+  }
+
+  return {
+    ...state,
+    actionMode: "legacyReset",
+    continueUrl: result.continueUrl,
+    token: result.token,
+    actionCode: "",
+    error: "",
+    message: "",
+    isTokenReady: true,
+  };
+}
+
+export function mapPasswordResetSubmissionError(
+  error: unknown,
+  isApiError: boolean,
+): { message: string; invalidateActionCode: boolean } {
+  if (isApiError) {
+    const apiMessage =
+      typeof (error as { message?: unknown })?.message === "string"
+        ? (error as { message: string }).message
+        : "We couldn't reset your password. Please try again.";
+    return { message: apiMessage, invalidateActionCode: false };
+  }
+
+  const errorCode =
+    typeof (error as { code?: unknown })?.code === "string"
+      ? (error as { code: string }).code
+      : "";
+
+  if (errorCode === "auth/weak-password") {
+    return {
+      message: "Please choose a stronger password with at least 8 characters.",
+      invalidateActionCode: false,
+    };
+  }
+
+  if (
+    errorCode === "auth/expired-action-code" ||
+    errorCode === "auth/invalid-action-code"
+  ) {
+    return {
+      message:
+        "This Firebase password reset link is invalid or has expired. Please request a new reset link.",
+      invalidateActionCode: true,
+    };
+  }
+
+  return {
+    message: "We couldn't reset your password. Please try again.",
+    invalidateActionCode: false,
+  };
+}
+
+export function applyPasswordResetFailure(
+  state: EmailActionViewState,
+  error: unknown,
+  isApiError: boolean,
+): EmailActionViewState {
+  const mapped = mapPasswordResetSubmissionError(error, isApiError);
+  return {
+    ...state,
+    actionCode: mapped.invalidateActionCode ? "" : state.actionCode,
+    error: mapped.message,
+  };
+}
+
+export function clearRetryableSubmitError(
+  state: EmailActionViewState,
+): EmailActionViewState {
+  if (!state.error || (!state.token && !state.actionCode)) {
+    return state;
+  }
+  return {
+    ...state,
+    error: "",
+  };
+}
+
+export function getEmailActionViewModel(
+  state: EmailActionViewState,
+): EmailActionViewModel {
+  const isVerifyEmail = state.actionMode === "verifyEmail";
+  const isUnsupported = state.actionMode === "unsupported";
+  const hasVerifiedResetCredential = Boolean(state.actionCode || state.token);
+
+  const heading = isVerifyEmail
+    ? "Verify your email"
+    : isUnsupported
+      ? "Unsupported action link"
+      : "Set a new password";
+  const subtitle = isVerifyEmail
+    ? "Confirming your email address."
+    : isUnsupported
+      ? "We could not process this email link."
+      : "Choose a new password with at least 8 characters.";
+  const loadingMessage = isVerifyEmail
+    ? "Checking your verification link…"
+    : "Checking your reset link…";
+  const continueHref = state.continueUrl ?? "/login";
+  const continueLabel =
+    isVerifyEmail && state.message ? "Continue to sign in" : "Go to sign in";
+
+  let screen: EmailActionViewModel["screen"];
+  if (!state.isTokenReady) {
+    screen = "loading";
+  } else if (state.message) {
+    screen = "success";
+  } else if (isVerifyEmail || isUnsupported || !hasVerifiedResetCredential) {
+    screen = "error";
+  } else {
+    screen = "form";
+  }
+
+  return {
+    screen,
+    heading,
+    subtitle,
+    loadingMessage,
+    continueHref,
+    continueLabel,
+    showRequestNewResetLink:
+      screen === "error" && state.actionMode === "resetPassword",
+  };
+}
