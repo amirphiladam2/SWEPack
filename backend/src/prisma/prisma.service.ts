@@ -180,23 +180,144 @@ async function applyWhere(col: any, where: any, orFn?: any, andFn?: any) {
   return resultCol;
 }
 
-function cleanData(data: any): { clean: any; postOps: Array<(created: any, client: any) => Promise<void>> } {
-  if (!data || typeof data !== 'object') return { clean: data, postOps: [] };
+interface AtomicUpdateOp {
+  field: string;
+  op: 'increment' | 'decrement' | 'multiply' | 'divide';
+  value: number;
+}
+
+interface PreparedMutationData {
+  clean: any;
+  postOps: Array<(record: any, client: any) => Promise<void>>;
+  atomicOps: AtomicUpdateOp[];
+}
+
+const ATOMIC_OPERATOR_KEYS = new Set([
+  'increment',
+  'decrement',
+  'multiply',
+  'divide',
+  'set',
+]);
+
+const NUMERIC_ATOMIC_OPS = ['increment', 'decrement', 'multiply', 'divide'] as const;
+
+const COMPOSITE_MODEL_PRIMARY_KEYS: Record<string, readonly string[]> = {
+  CollectionResource: ['collectionId', 'resourceId'],
+  ResourceTag: ['resourceId', 'tagId'],
+  SavedResource: ['userId', 'resourceId'],
+};
+
+function getTablePrimaryKeyFields(
+  collection: any,
+  modelName: string,
+): readonly string[] | undefined {
+  const contract = collection?.contract;
+  const domainModel = contract?.domain?.namespaces?.public?.models?.[modelName];
+  const tableName =
+    collection?.tableName ?? domainModel?.storage?.table ?? modelName;
+  const pkColumns: string[] | undefined =
+    contract?.storage?.namespaces?.public?.entries?.table?.[tableName]?.primaryKey
+      ?.columns;
+
+  if (Array.isArray(pkColumns) && pkColumns.length > 0) {
+    const fieldMap: Record<string, { column: string }> | undefined =
+      domainModel?.storage?.fields;
+    if (fieldMap) {
+      return pkColumns.map((colName) => {
+        const entry = Object.entries(fieldMap).find(
+          ([, spec]) => spec?.column === colName,
+        );
+        return entry ? entry[0] : colName;
+      });
+    }
+    return pkColumns;
+  }
+
+  return COMPOSITE_MODEL_PRIMARY_KEYS[modelName];
+}
+
+function resolveRowIdentityWhere(
+  collection: any,
+  modelName: string,
+  row: Record<string, any>,
+): Record<string, any> | undefined {
+  if (!row || typeof row !== 'object') return undefined;
+
+  const pkFields = getTablePrimaryKeyFields(collection, modelName);
+  if (pkFields && pkFields.length > 0) {
+    const where: Record<string, any> = {};
+    let hasAllFields = true;
+    for (const field of pkFields) {
+      if (row[field] === undefined) {
+        hasAllFields = false;
+        break;
+      }
+      where[field] = row[field];
+    }
+    if (hasAllFields) {
+      return where;
+    }
+  }
+
+  if (row.id !== undefined) {
+    return { id: row.id };
+  }
+
+  return undefined;
+}
+
+function isMutationOperatorObject(val: any): val is Record<string, any> {
+  if (!isPlainFilterObject(val)) return false;
+  const definedEntries = Object.entries(val).filter(([, v]) => v !== undefined);
+  return (
+    definedEntries.length > 0 &&
+    definedEntries.every(([k]) => ATOMIC_OPERATOR_KEYS.has(k))
+  );
+}
+
+/**
+ * Translates Prisma-style nested relation writes and atomic scalar operators
+ * into `@prisma/orm-postgres` scalar fields, atomic read-modify-write specs,
+ * and transactional post-operations.
+ */
+function cleanData(data: any): PreparedMutationData {
+  if (!data || typeof data !== 'object') {
+    return { clean: data, postOps: [], atomicOps: [] };
+  }
   const clean: any = {};
-  const postOps: Array<(created: any, client: any) => Promise<void>> = [];
+  const postOps: Array<(record: any, client: any) => Promise<void>> = [];
+  const atomicOps: AtomicUpdateOp[] = [];
 
   for (const [key, val] of Object.entries(data)) {
-    if (val && typeof val === 'object' && !Array.isArray(val) && !(val instanceof Date)) {
-      if ('connect' in val && (val as any).connect && typeof (val as any).connect === 'object') {
+    if (isPlainFilterObject(val)) {
+      if ('connect' in val && val.connect && typeof val.connect === 'object') {
         const connectId = (val as any).connect.id;
         if (connectId !== undefined) {
           clean[`${key}Id`] = connectId;
           continue;
         }
       }
-      if ('create' in val && (val as any).create) {
-        const createVal = (val as any).create;
-        if (key === 'tags' && Array.isArray(createVal)) {
+      if ('disconnect' in val && val.disconnect === true) {
+        clean[`${key}Id`] = null;
+        continue;
+      }
+      if (key === 'tags' && ('deleteMany' in val || 'create' in val)) {
+        if ('deleteMany' in val && val.deleteMany !== undefined) {
+          const deleteFilter =
+            val.deleteMany && typeof val.deleteMany === 'object'
+              ? val.deleteMany
+              : {};
+          postOps.push(async (record, client) => {
+            const resourceId = record?.id;
+            if (!resourceId) return;
+            const rtCol = client.orm.public.ResourceTag;
+            const target = rtCol.where({ ...deleteFilter, resourceId });
+            await target.deleteAndCount();
+          });
+        }
+        if ('create' in val && Array.isArray(val.create)) {
+          const createVal = val.create;
           postOps.push(async (created, client) => {
             const resourceId = created.id;
             const tagIds = createVal
@@ -204,20 +325,235 @@ function cleanData(data: any): { clean: any; postOps: Array<(created: any, clien
               .filter(Boolean);
             if (tagIds.length > 0) {
               const rows = tagIds.map((tagId: string) => ({
-                id: `${resourceId}_${tagId}`,
                 resourceId,
                 tagId,
               }));
               await client.orm.public.ResourceTag.createAll(rows);
             }
           });
-          continue;
         }
+        continue;
+      }
+      if (key === 'githubAccounts' && 'create' in val && val.create) {
+        const rawCreate = val.create;
+        const entries = Array.isArray(rawCreate) ? rawCreate : [rawCreate];
+        postOps.push(async (created, client) => {
+          if (!created?.id) {
+            throw new Error(
+              'Cannot create nested githubAccounts without parent user id.',
+            );
+          }
+          for (const entry of entries) {
+            const cleanedEntry = cleanData(entry).clean;
+            await client.orm.public.GithubAccount.create({
+              ...cleanedEntry,
+              userId: created.id,
+            });
+          }
+        });
+        continue;
+      }
+      if (isMutationOperatorObject(val)) {
+        if ('set' in val && val.set !== undefined) {
+          clean[key] = val.set;
+        }
+        for (const op of NUMERIC_ATOMIC_OPS) {
+          if (op in val && val[op] !== undefined) {
+            if (op === 'divide' && val[op] === 0) {
+              throw new Error(`Division by zero in update operator for "${key}"`);
+            }
+            atomicOps.push({ field: key, op, value: Number(val[op]) });
+          }
+        }
+        continue;
       }
     }
     clean[key] = val;
   }
-  return { clean, postOps };
+  return { clean, postOps, atomicOps };
+}
+
+function applyAtomicOpsToRow(
+  existing: Record<string, any>,
+  clean: Record<string, any>,
+  atomicOps: AtomicUpdateOp[],
+): Record<string, any> {
+  const next = { ...clean };
+  for (const { field, op, value } of atomicOps) {
+    const current = Number(existing?.[field] ?? 0);
+    switch (op) {
+      case 'increment':
+        next[field] = current + value;
+        break;
+      case 'decrement':
+        next[field] = current - value;
+        break;
+      case 'multiply':
+        next[field] = current * value;
+        break;
+      case 'divide':
+        next[field] = current / value;
+        break;
+    }
+  }
+  return next;
+}
+
+function projectRelationEntries(
+  value: Record<string, any>,
+  entries: Array<[string, any]>,
+  out: Record<string, any>,
+  skipKeys?: Set<string>,
+) {
+  for (const [key, spec] of entries) {
+    if (!spec || skipKeys?.has(key)) continue;
+    if (spec === true) {
+      if (key in value) {
+        out[key] = value[key];
+      }
+      continue;
+    }
+    if (typeof spec === 'object') {
+      const raw = value[key];
+      if (raw === null || raw === undefined) {
+        out[key] = raw;
+      } else if (
+        raw &&
+        typeof raw === 'object' &&
+        !Array.isArray(raw) &&
+        'rows' in raw &&
+        'count' in raw
+      ) {
+        out[key] = projectSelection(raw.rows, spec.select, spec.include);
+      } else {
+        out[key] = projectSelection(raw, spec.select, spec.include);
+      }
+    }
+  }
+}
+
+function applyCountProjection(
+  value: Record<string, any>,
+  out: Record<string, any>,
+  countSpec: any,
+  explicitKeys: Set<string>,
+) {
+  if (!countSpec || typeof countSpec !== 'object') return;
+  const selectMap =
+    countSpec.select && typeof countSpec.select === 'object'
+      ? countSpec.select
+      : null;
+
+  if (!selectMap) {
+    if (value._count !== undefined) {
+      out._count = value._count;
+    }
+    return;
+  }
+
+  const countOut: Record<string, number> = {};
+  for (const [relName, enabled] of Object.entries(selectMap)) {
+    if (!enabled) continue;
+    const rawRel = value[relName];
+    if (typeof rawRel === 'number') {
+      countOut[relName] = rawRel;
+    } else if (
+      rawRel &&
+      typeof rawRel === 'object' &&
+      !Array.isArray(rawRel) &&
+      'count' in rawRel
+    ) {
+      countOut[relName] = Number((rawRel as any).count ?? 0);
+    } else if (Array.isArray(rawRel)) {
+      countOut[relName] = rawRel.length;
+    } else if (
+      value._count &&
+      typeof value._count === 'object' &&
+      relName in value._count
+    ) {
+      countOut[relName] = Number(value._count[relName] ?? 0);
+    } else if (rawRel !== undefined && rawRel !== null) {
+      countOut[relName] = Number(rawRel);
+    } else {
+      countOut[relName] = 0;
+    }
+
+    if (!explicitKeys.has(relName)) {
+      delete out[relName];
+    }
+  }
+  out._count = countOut;
+}
+
+/**
+ * Shapes returned record(s) to match Prisma `select` / `include` field trees,
+ * including combined `select`+`include` branches, `_count` projections, and
+ * relation-only selections where SQL also fetches parent join columns.
+ */
+function projectSelection(
+  value: any,
+  select?: Record<string, any>,
+  include?: Record<string, any>,
+): any {
+  if (value === null || value === undefined) return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => projectSelection(item, select, include));
+  }
+  if (typeof value !== 'object' || value instanceof Date) {
+    return value;
+  }
+
+  if (!select && !include) {
+    return value;
+  }
+
+  const out: Record<string, any> = select ? {} : { ...value };
+  const skipKeys = new Set(['_count']);
+  const explicitKeys = new Set<string>();
+
+  if (select) {
+    const selectEntries = Object.entries(select);
+    for (const [k, v] of selectEntries) {
+      if (v && k !== '_count') explicitKeys.add(k);
+    }
+    projectRelationEntries(value, selectEntries, out, skipKeys);
+  }
+
+  if (include) {
+    const includeEntries = Object.entries(include);
+    for (const [k, v] of includeEntries) {
+      if (v && k !== '_count') explicitKeys.add(k);
+    }
+    if (select) {
+      projectRelationEntries(value, includeEntries, out, skipKeys);
+    } else {
+      for (const [key, spec] of includeEntries) {
+        if (!spec || key === '_count') continue;
+        if (typeof spec === 'object') {
+          const raw = value[key];
+          if (raw === null || raw === undefined) continue;
+          if (
+            raw &&
+            typeof raw === 'object' &&
+            !Array.isArray(raw) &&
+            'rows' in raw &&
+            'count' in raw
+          ) {
+            out[key] = projectSelection(raw.rows, spec.select, spec.include);
+          } else if (spec.select || spec.include) {
+            out[key] = projectSelection(raw, spec.select, spec.include);
+          }
+        }
+      }
+    }
+  }
+
+  const countSpec = select?._count ?? include?._count;
+  if (countSpec) {
+    applyCountProjection(value, out, countSpec, explicitKeys);
+  }
+
+  return out;
 }
 
 export function isTransientConnectionError(error: any): boolean {
@@ -318,32 +654,170 @@ export class Prisma8ModelDelegate<T = any> {
     throw error;
   }
 
+  private applySelection(collection: any, select?: Record<string, any>) {
+    if (!select) return collection;
+    const scalarFields: string[] = [];
+    const relationIncludes: Record<string, any> = {};
+
+    for (const [key, value] of Object.entries(select)) {
+      if (key === '_count') {
+        if (value) relationIncludes._count = value;
+      } else if (value === true) {
+        scalarFields.push(key);
+      } else if (value && typeof value === 'object') {
+        relationIncludes[key] = value;
+      }
+    }
+
+    let col = collection;
+    if (scalarFields.length > 0 && typeof col.select === 'function') {
+      col = col.select(...scalarFields);
+    }
+    if (Object.keys(relationIncludes).length > 0) {
+      col = this.applyIncludes(col, relationIncludes);
+    }
+    return col;
+  }
+
+  private applyReadProjection(
+    collection: any,
+    args?: { include?: any; select?: any },
+  ) {
+    if (args?.select) {
+      return this.applySelection(collection, args.select);
+    }
+    return this.applyIncludes(collection, args?.include);
+  }
+
+  private applyWriteIncludes(
+    collection: any,
+    args?: { include?: any; select?: any },
+  ) {
+    if (args?.select) {
+      const relationIncludes: Record<string, any> = {};
+      for (const [key, value] of Object.entries(args.select)) {
+        if (value && typeof value === 'object') {
+          relationIncludes[key] = value;
+        }
+      }
+      return this.applyIncludes(collection, relationIncludes);
+    }
+    return this.applyIncludes(collection, args?.include);
+  }
+
+  private refineRelationBranch(branch: any, value: Record<string, any>) {
+    let b = branch;
+    if (value.select) {
+      b = this.applySelection(b, value.select);
+    }
+    if (value.include) {
+      b = this.applyIncludes(b, value.include);
+    }
+    if (value.where) {
+      b = b.where(value.where);
+    }
+    if (value.orderBy) {
+      b = this.applyOrderBy(b, value.orderBy);
+    }
+    if (value.take !== undefined) {
+      b = b.limit(value.take);
+    }
+    return b;
+  }
+
   private applyIncludes(collection: any, include?: Record<string, any>) {
     if (!include) return collection;
     let col = collection;
+    const countSelect =
+      include._count &&
+      typeof include._count === 'object' &&
+      include._count.select &&
+      typeof include._count.select === 'object'
+        ? include._count.select
+        : null;
+    const handledCountKeys = new Set<string>();
+
     for (const [key, value] of Object.entries(include)) {
+      if (key === '_count' || !value) continue;
+
+      const countSpec = countSelect ? countSelect[key] : undefined;
+      if (countSpec) {
+        handledCountKeys.add(key);
+        col = col.include(key, (branch: any) => {
+          const rowsBranch =
+            typeof value === 'object' && value !== null
+              ? this.refineRelationBranch(branch, value)
+              : branch;
+          const filteredCountBranch =
+            typeof countSpec === 'object' && countSpec.where
+              ? branch.where(countSpec.where)
+              : branch;
+          if (typeof branch.combine === 'function') {
+            return branch.combine({
+              rows: rowsBranch,
+              count: filteredCountBranch.count(),
+            });
+          }
+          return rowsBranch;
+        });
+        continue;
+      }
+
       if (value === true) {
         col = col.include(key);
       } else if (typeof value === 'object' && value !== null) {
-        col = col.include(key, (branch: any) => {
-          let b = branch;
-          if (value.include) {
-            b = this.applyIncludes(b, value.include);
-          }
-          if (value.where) {
-            b = b.where(value.where);
-          }
-          if (value.orderBy) {
-            b = this.applyOrderBy(b, value.orderBy);
-          }
-          if (value.take !== undefined) {
-            b = b.limit(value.take);
-          }
-          return b;
+        col = col.include(key, (branch: any) =>
+          this.refineRelationBranch(branch, value),
+        );
+      }
+    }
+
+    if (countSelect) {
+      for (const [relName, countVal] of Object.entries(countSelect)) {
+        if (!countVal || handledCountKeys.has(relName)) continue;
+        col = col.include(relName, (branch: any) => {
+          const target =
+            typeof countVal === 'object' && (countVal as any).where
+              ? branch.where((countVal as any).where)
+              : branch;
+          return typeof target.count === 'function' ? target.count() : target;
         });
       }
     }
+
     return col;
+  }
+
+  private async reloadAfterWrite(
+    col: any,
+    record: any,
+    args: { include?: any; select?: any },
+  ): Promise<any> {
+    if (
+      (args.include || args.select) &&
+      record?.id !== undefined &&
+      typeof col.where === 'function'
+    ) {
+      let reloadCol = col.where({ id: record.id });
+      reloadCol = this.applyReadProjection(reloadCol, args);
+      if (typeof reloadCol?.first === 'function') {
+        const reloaded = await reloadCol.first();
+        if (reloaded) {
+          return projectSelection(reloaded, args.select, args.include);
+        }
+      }
+    }
+    return projectSelection(record, args.select, args.include);
+  }
+
+  private async runWithOptionalTransaction<R>(
+    operation: (client: any, inTransaction: boolean) => Promise<R>,
+  ): Promise<R> {
+    const client = await this.getClient();
+    if (typeof client?.transaction === 'function') {
+      return client.transaction((tx: any) => operation(tx, true));
+    }
+    return operation(client, false);
   }
 
   private applyOrderBy(collection: any, orderBy?: any) {
@@ -367,9 +841,12 @@ export class Prisma8ModelDelegate<T = any> {
       await this.ensureCombinators();
       let col = await this.getCollection();
       col = await applyWhere(col, args.where, this.orFn, this.andFn);
-      col = this.applyIncludes(col, args.include);
+      col = this.applyReadProjection(col, args);
       const result = await col.first();
-      return result ?? null;
+      if (result === null || result === undefined) {
+        return null;
+      }
+      return projectSelection(result, args.select, args.include);
     });
   }
 
@@ -385,10 +862,13 @@ export class Prisma8ModelDelegate<T = any> {
       if (args?.where) {
         col = await applyWhere(col, args.where, this.orFn, this.andFn);
       }
-      col = this.applyIncludes(col, args?.include);
+      col = this.applyReadProjection(col, args);
       col = this.applyOrderBy(col, args?.orderBy);
       const result = await col.first();
-      return result ?? null;
+      if (result === null || result === undefined) {
+        return null;
+      }
+      return projectSelection(result, args?.select, args?.include);
     });
   }
 
@@ -406,7 +886,7 @@ export class Prisma8ModelDelegate<T = any> {
       if (args?.where) {
         col = await applyWhere(col, args.where, this.orFn, this.andFn);
       }
-      col = this.applyIncludes(col, args?.include);
+      col = this.applyReadProjection(col, args);
       col = this.applyOrderBy(col, args?.orderBy);
       if (args?.skip !== undefined) {
         col = col.offset(args.skip);
@@ -414,21 +894,146 @@ export class Prisma8ModelDelegate<T = any> {
       if (args?.take !== undefined) {
         col = col.limit(args.take);
       }
-      return await col.all();
+      const results = await col.all();
+      if (!args?.select && !args?.include) {
+        return results;
+      }
+      return projectSelection(results, args?.select, args?.include);
     });
+  }
+
+  private async performCreate(
+    client: any,
+    inTransaction: boolean,
+    args: { include?: any; select?: any },
+    prepared: PreparedMutationData,
+  ): Promise<T> {
+    const col = client.orm.public[this.modelName];
+    const targetCol = this.applyWriteIncludes(col, args);
+    const payload =
+      prepared.atomicOps.length > 0
+        ? applyAtomicOpsToRow({}, prepared.clean, prepared.atomicOps)
+        : prepared.clean;
+    const created = await targetCol.create(payload);
+
+    if (prepared.postOps.length > 0) {
+      try {
+        for (const op of prepared.postOps) {
+          await op(created, client);
+        }
+      } catch (opError) {
+        if (!inTransaction && typeof col.where === 'function') {
+          const rowWhere = resolveRowIdentityWhere(col, this.modelName, created);
+          if (rowWhere) {
+            try {
+              const cleanupCol = col.where(rowWhere);
+              if (typeof cleanupCol?.delete === 'function') {
+                await cleanupCol.delete();
+              }
+            } catch {
+              // Ignore cleanup failure; surface the primary write failure.
+            }
+          }
+        }
+        throw opError;
+      }
+
+      return await this.reloadAfterWrite(col, created, args);
+    }
+
+    return projectSelection(created, args.select, args.include);
+  }
+
+  private async performUpdate(
+    client: any,
+    inTransaction: boolean,
+    args: { where: any; include?: any; select?: any },
+    prepared: PreparedMutationData,
+    prelockedExisting?: any,
+  ): Promise<T> {
+    const rawCol = client.orm.public[this.modelName];
+    const whereCol = await applyWhere(
+      rawCol,
+      args.where,
+      this.orFn,
+      this.andFn,
+    );
+
+    let updatePayload = prepared.clean;
+    if (prepared.atomicOps.length > 0) {
+      let existing = prelockedExisting;
+      if (!existing) {
+        const lockCol =
+          inTransaction && typeof whereCol.forUpdate === 'function'
+            ? whereCol.forUpdate()
+            : whereCol;
+        existing = await lockCol.first();
+      }
+      if (!existing) {
+        throw new Prisma.PrismaClientKnownRequestError(
+          `Record to update not found.`,
+          {
+            code: 'P2025',
+            clientVersion: '8.0.0',
+          },
+        );
+      }
+      updatePayload = applyAtomicOpsToRow(
+        existing,
+        prepared.clean,
+        prepared.atomicOps,
+      );
+    }
+
+    let res: any;
+    const isEmptyPayload =
+      updatePayload &&
+      typeof updatePayload === 'object' &&
+      Object.keys(updatePayload).length === 0;
+    const writeCol = this.applyWriteIncludes(whereCol, args);
+
+    if (isEmptyPayload && prelockedExisting && typeof writeCol.update !== 'function') {
+      res = prelockedExisting;
+    } else if (isEmptyPayload && prelockedExisting && args.select) {
+      // Bare update({}) with no writes preserves the locked row while letting read projection select exact fields.
+      const reloadCol = this.applyReadProjection(whereCol, args);
+      res =
+        typeof reloadCol?.first === 'function'
+          ? (await reloadCol.first()) ?? prelockedExisting
+          : prelockedExisting;
+    } else {
+      res = await writeCol.update(updatePayload);
+    }
+
+    if (!res) {
+      throw new Prisma.PrismaClientKnownRequestError(
+        `Record to update not found.`,
+        {
+          code: 'P2025',
+          clientVersion: '8.0.0',
+        },
+      );
+    }
+
+    if (prepared.postOps.length > 0) {
+      for (const op of prepared.postOps) {
+        await op(res, client);
+      }
+      return await this.reloadAfterWrite(rawCol, res, args);
+    }
+
+    return projectSelection(res, args.select, args.include);
   }
 
   async create(args: { data: any; include?: any; select?: any }): Promise<T> {
     try {
-      const client = await this.getClient();
-      const col = client.orm.public[this.modelName];
-      const { clean, postOps } = cleanData(args.data);
-      let targetCol = this.applyIncludes(col, args.include);
-      const created = await targetCol.create(clean);
-      for (const op of postOps) {
-        await op(created, client);
+      const prepared = cleanData(args.data);
+      if (prepared.postOps.length > 0) {
+        return await this.runWithOptionalTransaction((client, inTx) =>
+          this.performCreate(client, inTx, args, prepared),
+        );
       }
-      return created;
+      return await this.performCreate(await this.getClient(), false, args, prepared);
     } catch (e) {
       return this.mapError(e);
     }
@@ -448,21 +1053,14 @@ export class Prisma8ModelDelegate<T = any> {
   async update(args: { where: any; data: any; include?: any; select?: any }): Promise<T> {
     try {
       await this.ensureCombinators();
-      const rawCol = await this.getCollection();
-      let col = await applyWhere(rawCol, args.where, this.orFn, this.andFn);
-      col = this.applyIncludes(col, args.include);
-      const { clean } = cleanData(args.data);
-      const res = await col.update(clean);
-      if (!res) {
-        throw new Prisma.PrismaClientKnownRequestError(
-          `Record to update not found.`,
-          {
-            code: 'P2025',
-            clientVersion: '8.0.0',
-          },
+      const prepared = cleanData(args.data);
+
+      if (prepared.atomicOps.length > 0 || prepared.postOps.length > 0) {
+        return await this.runWithOptionalTransaction((client, inTx) =>
+          this.performUpdate(client, inTx, args, prepared),
         );
       }
-      return res;
+      return await this.performUpdate(await this.getClient(), false, args, prepared);
     } catch (e) {
       return this.mapError(e);
     }
@@ -471,13 +1069,57 @@ export class Prisma8ModelDelegate<T = any> {
   async updateMany(args: { where?: any; data: any }): Promise<{ count: number }> {
     try {
       await this.ensureCombinators();
-      let col = await this.getCollection();
-      if (args?.where) {
-        col = await applyWhere(col, args.where, this.orFn, this.andFn);
+      const { clean, atomicOps } = cleanData(args.data);
+
+      if (atomicOps.length === 0) {
+        let col = await this.getCollection();
+        if (args?.where) {
+          col = await applyWhere(col, args.where, this.orFn, this.andFn);
+        }
+        const count = await col.updateAndCount(clean);
+        return { count: typeof count === 'number' ? count : 1 };
       }
-      const { clean } = cleanData(args.data);
-      const count = await col.updateAndCount(clean);
-      return { count: typeof count === 'number' ? count : 1 };
+
+      return await this.runWithOptionalTransaction(
+        async (client, inTransaction) => {
+          const baseCol = client.orm.public[this.modelName];
+          const whereCol = args?.where
+            ? await applyWhere(baseCol, args.where, this.orFn, this.andFn)
+            : baseCol;
+          const lockCol =
+            inTransaction && typeof whereCol.forUpdate === 'function'
+              ? whereCol.forUpdate()
+              : whereCol;
+          const rows = await lockCol.all();
+          if (!Array.isArray(rows) || rows.length === 0) {
+            return { count: 0 };
+          }
+
+          let updatedCount = 0;
+          for (const row of rows) {
+            const payload = applyAtomicOpsToRow(row, clean, atomicOps);
+            const resolvedWhere = resolveRowIdentityWhere(
+              baseCol,
+              this.modelName,
+              row,
+            );
+            if (!resolvedWhere && rows.length > 1) {
+              throw new Error(
+                `Cannot apply per-row atomic updateMany on ${this.modelName}: row lacks primary key fields.`,
+              );
+            }
+            const targetWhere = resolvedWhere ?? args?.where;
+            const targetCol = targetWhere
+              ? await applyWhere(baseCol, targetWhere, this.orFn, this.andFn)
+              : baseCol;
+            const updated = await targetCol.update(payload);
+            if (updated) {
+              updatedCount++;
+            }
+          }
+          return { count: updatedCount };
+        },
+      );
     } catch (e) {
       return this.mapError(e);
     }
@@ -538,14 +1180,71 @@ export class Prisma8ModelDelegate<T = any> {
     select?: any;
   }): Promise<T> {
     try {
-      let col = await this.getCollection();
-      col = this.applyIncludes(col, args.include);
-      const { clean: cleanCreate } = cleanData(args.create);
-      const { clean: cleanUpdate } = cleanData(args.update);
-      return await col.upsert({
-        create: cleanCreate,
-        update: cleanUpdate,
-      });
+      await this.ensureCombinators();
+      const preparedCreate = cleanData(args.create);
+      const preparedUpdate = cleanData(args.update);
+
+      const attemptUpsert = async (allowCreate: boolean): Promise<T> =>
+        this.runWithOptionalTransaction(async (client, inTransaction) => {
+          const rawCol = client.orm.public[this.modelName];
+          const whereCol = await applyWhere(
+            rawCol,
+            args.where,
+            this.orFn,
+            this.andFn,
+          );
+          const lockCol =
+            inTransaction && typeof whereCol.forUpdate === 'function'
+              ? whereCol.forUpdate()
+              : whereCol;
+          const existing = await lockCol.first();
+
+          if (existing) {
+            return await this.performUpdate(
+              client,
+              inTransaction,
+              {
+                where: args.where,
+                include: args.include,
+                select: args.select,
+              },
+              preparedUpdate,
+              existing,
+            );
+          }
+
+          if (!allowCreate) {
+            throw new Prisma.PrismaClientKnownRequestError(
+              `Record to update not found.`,
+              {
+                code: 'P2025',
+                clientVersion: '8.0.0',
+              },
+            );
+          }
+
+          return await this.performCreate(
+            client,
+            inTransaction,
+            { include: args.include, select: args.select },
+            preparedCreate,
+          );
+        });
+
+      try {
+        return await attemptUpsert(true);
+      } catch (err: any) {
+        const code = err?.code || err?.cause?.code || err?.sqlState;
+        const msg = err?.message || '';
+        if (
+          code === '23505' ||
+          msg.includes('unique constraint') ||
+          msg.includes('duplicate key')
+        ) {
+          return await attemptUpsert(false);
+        }
+        throw err;
+      }
     } catch (e) {
       return this.mapError(e);
     }
