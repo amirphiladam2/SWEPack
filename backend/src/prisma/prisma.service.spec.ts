@@ -1,4 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { Prisma } from '../../generated/prisma/client';
+import { ResourcesService } from '../resources/resources.service';
 import { isTransientConnectionError, PrismaService } from './prisma.service';
 
 describe('PrismaService', () => {
@@ -1569,6 +1571,452 @@ describe('PrismaService', () => {
         { where: { collectionId: 'c1', resourceId: 'r2' }, payload: { sortOrder: 15 } },
       ]);
       expect(rows.map((r) => r.sortOrder)).toEqual([6, 15]);
+    });
+  });
+
+  describe('P2002 unique constraint metadata mapping', () => {
+    it('forwards PostgreSQL detail columns and constraint name into P2002 meta.target for duplicate resource URL', async () => {
+      jest.spyOn(service, 'getDb').mockResolvedValue({
+        orm: {
+          public: {
+            Resource: {
+              create: async () => {
+                throw Object.assign(
+                  new Error('duplicate key value violates unique constraint "Resource_url_key"'),
+                  {
+                    kind: 'sql_query',
+                    sqlState: '23505',
+                    constraint: 'Resource_url_key',
+                    detail: 'Key (url)=(https://example.com/resource) already exists.',
+                  },
+                );
+              },
+            },
+          },
+        },
+      });
+
+      await expect(
+        service.resource.create({
+          data: {
+            title: 'Example',
+            slug: 'example',
+            url: 'https://example.com/resource',
+          },
+        }),
+      ).rejects.toMatchObject({
+        name: 'PrismaClientKnownRequestError',
+        code: 'P2002',
+        meta: {
+          target: ['url', 'Resource_url_key'],
+        },
+      });
+    });
+
+    it('forwards constraint name into P2002 meta.target for duplicate resource slug when detail is absent', async () => {
+      jest.spyOn(service, 'getDb').mockResolvedValue({
+        orm: {
+          public: {
+            Resource: {
+              create: async () => {
+                throw Object.assign(
+                  new Error('duplicate key value violates unique constraint "Resource_slug_key"'),
+                  {
+                    sqlState: '23505',
+                    constraint: 'Resource_slug_key',
+                  },
+                );
+              },
+            },
+          },
+        },
+      });
+
+      await expect(
+        service.resource.create({
+          data: {
+            title: 'Example',
+            slug: 'example',
+            url: 'https://example.com/new-url',
+          },
+        }),
+      ).rejects.toMatchObject({
+        name: 'PrismaClientKnownRequestError',
+        code: 'P2002',
+        meta: {
+          target: ['Resource_slug_key'],
+        },
+      });
+    });
+
+    it('extracts quoted composite columns and constraint from nested cause error', async () => {
+      jest.spyOn(service, 'getDb').mockResolvedValue({
+        orm: {
+          public: {
+            Collection: {
+              create: async () => {
+                throw {
+                  message: 'Query failed',
+                  cause: {
+                    code: '23505',
+                    constraint: 'Collection_userId_slug_key',
+                    detail: 'Key ("userId", "slug")=(u1, my-list) already exists.',
+                  },
+                };
+              },
+            },
+          },
+        },
+      });
+
+      await expect(
+        service.collection.create({
+          data: {
+            userId: 'u1',
+            name: 'My List',
+            slug: 'my-list',
+          },
+        }),
+      ).rejects.toMatchObject({
+        code: 'P2002',
+        meta: {
+          target: ['userId', 'slug', 'Collection_userId_slug_key'],
+        },
+      });
+    });
+
+    it('preserves existing error.meta.target string and array pass-through on P2002', async () => {
+      const getDbSpy = jest.spyOn(service, 'getDb');
+
+      getDbSpy.mockResolvedValue({
+        orm: {
+          public: {
+            Resource: {
+              create: async () => {
+                throw Object.assign(new Error('duplicate key value'), {
+                  code: '23505',
+                  meta: { target: '  Resource_url_key  ' },
+                });
+              },
+            },
+          },
+        },
+      });
+
+      await expect(
+        service.resource.create({
+          data: { title: 'Example', slug: 'example', url: 'https://example.com/a' },
+        }),
+      ).rejects.toMatchObject({
+        code: 'P2002',
+        meta: { target: 'Resource_url_key' },
+      });
+
+      getDbSpy.mockResolvedValue({
+        orm: {
+          public: {
+            Resource: {
+              create: async () => {
+                throw Object.assign(new Error('duplicate key value'), {
+                  code: '23505',
+                  meta: { target: ['  slug  ', '   '] },
+                });
+              },
+            },
+          },
+        },
+      });
+
+      await expect(
+        service.resource.create({
+          data: { title: 'Example', slug: 'example', url: 'https://example.com/b' },
+        }),
+      ).rejects.toMatchObject({
+        code: 'P2002',
+        meta: { target: ['slug'] },
+      });
+    });
+
+    it('extracts column-only PostgreSQL unique errors from error or cause', async () => {
+      const getDbSpy = jest.spyOn(service, 'getDb');
+
+      getDbSpy.mockResolvedValue({
+        orm: {
+          public: {
+            Resource: {
+              create: async () => {
+                throw Object.assign(new Error('duplicate key value'), {
+                  sqlState: '23505',
+                  column: 'url',
+                });
+              },
+            },
+          },
+        },
+      });
+
+      await expect(
+        service.resource.create({
+          data: { title: 'Example', slug: 'example', url: 'https://example.com/col' },
+        }),
+      ).rejects.toMatchObject({
+        code: 'P2002',
+        meta: { target: ['url'] },
+      });
+
+      getDbSpy.mockResolvedValue({
+        orm: {
+          public: {
+            Resource: {
+              create: async () => {
+                throw {
+                  message: 'Query failed',
+                  cause: {
+                    code: '23505',
+                    column: '"slug"',
+                  },
+                };
+              },
+            },
+          },
+        },
+      });
+
+      await expect(
+        service.resource.create({
+          data: { title: 'Example', slug: 'example', url: 'https://example.com/cause-col' },
+        }),
+      ).rejects.toMatchObject({
+        code: 'P2002',
+        meta: { target: ['slug'] },
+      });
+    });
+
+    it('falls back to parsing constraint name from top-level or nested error message', async () => {
+      const getDbSpy = jest.spyOn(service, 'getDb');
+
+      getDbSpy.mockResolvedValue({
+        orm: {
+          public: {
+            Resource: {
+              create: async () => {
+                throw new Error(
+                  'duplicate key value violates unique constraint "Resource_url_key"',
+                );
+              },
+            },
+          },
+        },
+      });
+
+      await expect(
+        service.resource.create({
+          data: { title: 'Example', slug: 'example', url: 'https://example.com/msg' },
+        }),
+      ).rejects.toMatchObject({
+        code: 'P2002',
+        meta: { target: ['Resource_url_key'] },
+      });
+
+      getDbSpy.mockResolvedValue({
+        orm: {
+          public: {
+            Resource: {
+              create: async () => {
+                throw {
+                  message: 'Query execution failed',
+                  cause: {
+                    code: '23505',
+                    message:
+                      'duplicate key value violates unique constraint "Resource_slug_key"',
+                  },
+                };
+              },
+            },
+          },
+        },
+      });
+
+      await expect(
+        service.resource.create({
+          data: { title: 'Example', slug: 'example', url: 'https://example.com/cause-msg' },
+        }),
+      ).rejects.toMatchObject({
+        code: 'P2002',
+        meta: { target: ['Resource_slug_key'] },
+      });
+    });
+
+    it('preserves P2002 error without meta when unique violation has no target metadata', async () => {
+      jest.spyOn(service, 'getDb').mockResolvedValue({
+        orm: {
+          public: {
+            Resource: {
+              create: async () => {
+                throw Object.assign(new Error('duplicate key value'), {
+                  code: '23505',
+                });
+              },
+            },
+          },
+        },
+      });
+
+      let caught: any;
+      try {
+        await service.resource.create({
+          data: {
+            title: 'Example',
+            slug: 'example',
+            url: 'https://example.com/generic',
+          },
+        });
+      } catch (err) {
+        caught = err;
+      }
+
+      expect(caught).toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
+      expect(caught.code).toBe('P2002');
+      expect(caught.meta).toBeUndefined();
+    });
+
+    it('preserves existing P2003 and P2025 error mapping', async () => {
+      const resourceCol: any = {
+        where: () => resourceCol,
+        select: () => resourceCol,
+        all: async () => [{ id: 'missing-id' }],
+        first: async () => ({ id: 'missing-id' }),
+        create: async () => {
+          throw Object.assign(new Error('violates foreign key constraint'), {
+            sqlState: '23503',
+          });
+        },
+        update: async () => {
+          throw Object.assign(new Error('Record to update not found'), {
+            code: 'P2025',
+          });
+        },
+      };
+
+      jest.spyOn(service, 'getDb').mockResolvedValue({
+        orm: {
+          public: {
+            Resource: resourceCol,
+          },
+        },
+      });
+
+      await expect(
+        service.resource.create({
+          data: { title: 'FK Fail', slug: 'fk-fail', url: 'https://example.com/fk' },
+        }),
+      ).rejects.toMatchObject({ code: 'P2003' });
+
+      await expect(
+        service.resource.update({
+          where: { id: 'missing-id' },
+          data: { title: 'Updated' },
+        }),
+      ).rejects.toMatchObject({ code: 'P2025' });
+    });
+
+    it('maps PostgreSQL URL, slug, and generic unique conflicts cleanly through ResourcesService.create', async () => {
+      const resourcesService = new ResourcesService(service as any);
+
+      const makeResourceCol = (createError: any) => {
+        const col: any = {
+          where: () => col,
+          limit: () => col,
+          select: () => col,
+          include: () => col,
+          first: async () => null,
+          all: async () => [],
+          create: async () => {
+            throw createError;
+          },
+        };
+        return col;
+      };
+
+      const getDbSpy = jest.spyOn(service, 'getDb');
+
+      getDbSpy.mockResolvedValue({
+        orm: {
+          public: {
+            Resource: makeResourceCol(
+              Object.assign(
+                new Error('duplicate key value violates unique constraint "Resource_url_key"'),
+                {
+                  sqlState: '23505',
+                  constraint: 'Resource_url_key',
+                  detail: 'Key (url)=(https://example.com/dup-url) already exists.',
+                },
+              ),
+            ),
+          },
+        },
+      });
+      await expect(
+        resourcesService.create(
+          {
+            title: 'Dup URL',
+            url: 'https://example.com/dup-url',
+            type: 'DOCUMENTATION',
+          },
+          'user-1',
+        ),
+      ).rejects.toThrow('A resource with this URL already exists.');
+
+      getDbSpy.mockResolvedValue({
+        orm: {
+          public: {
+            Resource: makeResourceCol(
+              Object.assign(
+                new Error('duplicate key value violates unique constraint "Resource_slug_key"'),
+                {
+                  sqlState: '23505',
+                  constraint: 'Resource_slug_key',
+                  detail: 'Key (slug)=(dup-title) already exists.',
+                },
+              ),
+            ),
+          },
+        },
+      });
+      await expect(
+        resourcesService.create(
+          {
+            title: 'Dup Title',
+            url: 'https://example.com/unique-url',
+            type: 'DOCUMENTATION',
+          },
+          'user-1',
+        ),
+      ).rejects.toThrow('A resource with this title already exists.');
+
+      getDbSpy.mockResolvedValue({
+        orm: {
+          public: {
+            Resource: makeResourceCol(
+              Object.assign(new Error('duplicate key value'), {
+                sqlState: '23505',
+              }),
+            ),
+          },
+        },
+      });
+      await expect(
+        resourcesService.create(
+          {
+            title: 'Generic Unique',
+            url: 'https://example.com/another-unique',
+            type: 'DOCUMENTATION',
+          },
+          'user-1',
+        ),
+      ).rejects.toThrow(
+        'A resource could not be created because a unique value already exists.',
+      );
     });
   });
 });

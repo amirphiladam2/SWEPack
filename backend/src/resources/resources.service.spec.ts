@@ -361,6 +361,29 @@ describe('ResourcesService', () => {
     );
   });
 
+  it('uses a generic message when P2002 error has no meta.target', async () => {
+    prismaMock.resource.findUnique.mockResolvedValue(null);
+    prismaMock.resource.create.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: '8.0.0',
+      }),
+    );
+
+    await expect(
+      service.create(
+        {
+          title: 'Existing Resource',
+          url: 'https://example.com/no-meta',
+          type: 'DOCUMENTATION',
+        },
+        'user-123',
+      ),
+    ).rejects.toThrow(
+      'A resource could not be created because a unique value already exists.',
+    );
+  });
+
   // RESOURCE UPDATES
 
   it('replaces existing tag associations when tagIds are provided', async () => {

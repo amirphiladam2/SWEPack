@@ -620,20 +620,91 @@ export class Prisma8ModelDelegate<T = any> {
     }
   }
 
-  private mapError(error: any): never {
-    const code = error?.code || error?.cause?.code || error?.sqlState;
-    const msg = error?.message || 'Database query error';
+  private extractUniqueTarget(error: any): string[] | string | undefined {
+    const existingTarget = error?.meta?.target;
+    if (typeof existingTarget === 'string' && existingTarget.trim().length > 0) {
+      return existingTarget.trim();
+    }
+    if (
+      Array.isArray(existingTarget) &&
+      existingTarget.every((item): item is string => typeof item === 'string')
+    ) {
+      const normalized = existingTarget.map((item) => item.trim()).filter(Boolean);
+      if (normalized.length > 0) {
+        return normalized;
+      }
+    }
 
-    if (code === '23505' || msg.includes('unique constraint') || msg.includes('duplicate key')) {
+    const targets: string[] = [];
+    const addTarget = (value: unknown) => {
+      if (typeof value !== 'string') {
+        return;
+      }
+      const trimmed = value.trim().replace(/^"(.*)"$/, '$1');
+      if (trimmed && !targets.includes(trimmed)) {
+        targets.push(trimmed);
+      }
+    };
+
+    addTarget(error?.column);
+    addTarget(error?.cause?.column);
+
+    const detail =
+      typeof error?.detail === 'string'
+        ? error.detail
+        : typeof error?.cause?.detail === 'string'
+          ? error.cause.detail
+          : undefined;
+    if (detail) {
+      const detailMatch = detail.match(/Key\s*\(([^)]+)\)\s*=/i);
+      if (detailMatch?.[1]) {
+        for (const column of detailMatch[1].split(',')) {
+          addTarget(column);
+        }
+      }
+    }
+
+    addTarget(error?.constraint);
+    addTarget(error?.cause?.constraint);
+
+    for (const rawMessage of [error?.message, error?.cause?.message]) {
+      if (typeof rawMessage !== 'string') {
+        continue;
+      }
+      const constraintMatch = rawMessage.match(/unique constraint\s+"([^"]+)"/i);
+      if (constraintMatch?.[1]) {
+        addTarget(constraintMatch[1]);
+      }
+    }
+
+    return targets.length > 0 ? targets : undefined;
+  }
+
+  private mapError(error: any): never {
+    const codes = [
+      error?.code,
+      error?.cause?.code,
+      error?.sqlState,
+      error?.cause?.sqlState,
+    ];
+    const msg = typeof error?.message === 'string' ? error.message : 'Database query error';
+
+    if (
+      codes.includes('23505') ||
+      msg.includes('unique constraint') ||
+      msg.includes('duplicate key')
+    ) {
+      const target = this.extractUniqueTarget(error);
       throw new Prisma.PrismaClientKnownRequestError(
         `Unique constraint failed on the fields for model ${this.modelName}`,
         {
           code: 'P2002',
           clientVersion: '8.0.0',
+          ...(target ? { meta: { target } } : {}),
         },
       );
     }
-    if (code === '23503' || msg.includes('foreign key constraint')) {
+    if (codes.includes('23503') || msg.includes('foreign key constraint')) {
       throw new Prisma.PrismaClientKnownRequestError(
         `Foreign key constraint failed on the field for model ${this.modelName}`,
         {
@@ -642,7 +713,11 @@ export class Prisma8ModelDelegate<T = any> {
         },
       );
     }
-    if (code === 'P2025' || msg.includes('Record to update not found') || msg.includes('Record to delete not found')) {
+    if (
+      codes.includes('P2025') ||
+      msg.includes('Record to update not found') ||
+      msg.includes('Record to delete not found')
+    ) {
       throw new Prisma.PrismaClientKnownRequestError(
         `An operation failed because it depends on one or more records that were required but not found.`,
         {
