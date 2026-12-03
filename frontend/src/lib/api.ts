@@ -52,12 +52,7 @@ async function request<T>(
   const response = await fetch(`${API_URL}${path}`, {
     ...options,
     headers,
-    credentials:
-      authenticated ||
-      path === "/auth/login" ||
-      path === "/auth/firebase/exchange"
-        ? "same-origin"
-        : "omit",
+    credentials: "same-origin",
   });
   if (!response.ok) {
     if (
