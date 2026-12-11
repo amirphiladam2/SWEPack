@@ -18,9 +18,9 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'378f21c54fc404c786bef49b553e410d9a53fc575a3330c694b246a2fa97a79c'>;
+  StorageHashBase<'4873f0d0919e96449c002ae7fc934898e210f31ca35756be847f92545c98a4b6'>;
 export type ExecutionHash =
-  ExecutionHashBase<'a61f2e6048d9c2e6fa11de5b977ac7dffc3d4ecb9a9e03d5572a7726fe10e729'>;
+  ExecutionHashBase<'d37f90dc775946a4332311a53d1928e5b9e0257140855958956325bdbd6dd4b1'>;
 export type ProfileHash =
   ProfileHashBase<'3916f444a8a17ad749191acf9e08dad97d1a327b88c2f1d45d12f240296aa8b2'>;
 
@@ -273,6 +273,13 @@ type ParameterizedOutputTypeFunctions = PgParameterizedOutputTypes;
 type FieldTypeOverrides = {
   readonly public: {
     readonly models: {
+      readonly AccountDeletionRecovery: {
+        readonly status: {
+          readonly output: 'STARTED' | 'FIREBASE_DELETED' | 'COMPLETED';
+          readonly input: 'STARTED' | 'FIREBASE_DELETED' | 'COMPLETED';
+        };
+        readonly userRole: { readonly output: 'USER' | 'ADMIN'; readonly input: 'USER' | 'ADMIN' };
+      };
       readonly AccountDeletionRequest: {
         readonly status: {
           readonly output: 'PENDING' | 'IN_REVIEW' | 'COMPLETED';
@@ -336,6 +343,13 @@ export type FieldInputTypes = FieldTypesFromDomain<
 >;
 type ColumnTypeOverrides = {
   readonly public: {
+    readonly AccountDeletionRecovery: {
+      readonly status: {
+        readonly output: 'STARTED' | 'FIREBASE_DELETED' | 'COMPLETED';
+        readonly input: 'STARTED' | 'FIREBASE_DELETED' | 'COMPLETED';
+      };
+      readonly userRole: { readonly output: 'USER' | 'ADMIN'; readonly input: 'USER' | 'ADMIN' };
+    };
     readonly AccountDeletionRequest: {
       readonly status: {
         readonly output: 'PENDING' | 'IN_REVIEW' | 'COMPLETED';
@@ -396,6 +410,22 @@ export type StorageColumnInputTypes = ColumnTypesFromStorage<
 >;
 
 export namespace Models {
+  export type public_AccountDeletionRecovery = {
+    completedAt: FieldOutputTypes['public']['AccountDeletionRecovery']['completedAt'];
+    createdAt: FieldOutputTypes['public']['AccountDeletionRecovery']['createdAt'];
+    email: FieldOutputTypes['public']['AccountDeletionRecovery']['email'];
+    expiresAt: FieldOutputTypes['public']['AccountDeletionRecovery']['expiresAt'];
+    firebaseUid: FieldOutputTypes['public']['AccountDeletionRecovery']['firebaseUid'];
+    id: FieldOutputTypes['public']['AccountDeletionRecovery']['id'];
+    lastError: FieldOutputTypes['public']['AccountDeletionRecovery']['lastError'];
+    lockUntil: FieldOutputTypes['public']['AccountDeletionRecovery']['lockUntil'];
+    status: FieldOutputTypes['public']['AccountDeletionRecovery']['status'];
+    tokenHash: FieldOutputTypes['public']['AccountDeletionRecovery']['tokenHash'];
+    updatedAt: FieldOutputTypes['public']['AccountDeletionRecovery']['updatedAt'];
+    userId: FieldOutputTypes['public']['AccountDeletionRecovery']['userId'];
+    userRole: FieldOutputTypes['public']['AccountDeletionRecovery']['userRole'];
+    readonly [RelationKeys]?: never;
+  };
   export type public_AccountDeletionRequest = {
     id: FieldOutputTypes['public']['AccountDeletionRequest']['id'];
     requestedAt: FieldOutputTypes['public']['AccountDeletionRequest']['requestedAt'];
@@ -544,6 +574,7 @@ export namespace Models {
 
 export declare const models: {
   public: {
+    AccountDeletionRecovery: Models.public_AccountDeletionRecovery;
     AccountDeletionRequest: Models.public_AccountDeletionRequest;
     Category: Models.public_Category;
     Collection: Models.public_Collection;
@@ -577,6 +608,130 @@ type ContractBase = Omit<
         readonly kind: 'postgres-schema';
         readonly entries: {
           readonly table: {
+            readonly AccountDeletionRecovery: {
+              columns: {
+                readonly completedAt: {
+                  readonly dataType: 'pg/timestamp';
+                  readonly codecId: 'pg/timestamp-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly createdAt: {
+                  readonly dataType: 'pg/timestamp';
+                  readonly codecId: 'pg/timestamp-date@1';
+                  readonly nullable: false;
+                  readonly default: { readonly kind: 'function'; readonly expression: 'now()' };
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly email: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly expiresAt: {
+                  readonly dataType: 'pg/timestamp';
+                  readonly codecId: 'pg/timestamp-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly firebaseUid: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly lastError: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly lockUntil: {
+                  readonly dataType: 'pg/timestamp';
+                  readonly codecId: 'pg/timestamp-date@1';
+                  readonly nullable: false;
+                  readonly default: { readonly kind: 'function'; readonly expression: 'now()' };
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly status: {
+                  readonly dataType: 'pg/enum';
+                  readonly codecId: 'pg/enum@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/enum@1', 'STARTED'>;
+                  };
+                  readonly typeParams: { readonly typeName: 'AccountDeletionRecoveryStatus' };
+                  readonly many: false;
+                };
+                readonly tokenHash: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly updatedAt: {
+                  readonly dataType: 'pg/timestamp';
+                  readonly codecId: 'pg/timestamp-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly userId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly userRole: {
+                  readonly dataType: 'pg/enum';
+                  readonly codecId: 'pg/enum@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/enum@1', 'USER'>;
+                  };
+                  readonly typeParams: { readonly typeName: 'UserRole' };
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['id'] };
+              uniques: readonly [];
+              indexes: readonly [
+                {
+                  readonly name: 'AccountDeletionRecovery_status_expiresAt_idx';
+                  readonly columns: readonly ['status', 'expiresAt'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'AccountDeletionRecovery_tokenHash_key';
+                  readonly columns: readonly ['tokenHash'];
+                  readonly unique: true;
+                },
+                {
+                  readonly name: 'AccountDeletionRecovery_userId_key';
+                  readonly columns: readonly ['userId'];
+                  readonly unique: true;
+                },
+                {
+                  readonly name: 'AccountDeletionRecovery_userRole_status_lockUntil_expiresAt_idx';
+                  readonly columns: readonly ['userRole', 'status', 'lockUntil', 'expiresAt'];
+                  readonly unique: false;
+                },
+              ];
+              foreignKeys: readonly [];
+            };
             readonly AccountDeletionRequest: {
               columns: {
                 readonly id: {
@@ -1487,6 +1642,10 @@ type ContractBase = Omit<
             };
           };
           readonly valueSet: {
+            readonly AccountDeletionRecoveryStatus: {
+              readonly kind: 'valueSet';
+              readonly values: readonly ['STARTED', 'FIREBASE_DELETED', 'COMPLETED'];
+            };
             readonly AccountDeletionRequestStatus: {
               readonly kind: 'valueSet';
               readonly values: readonly ['PENDING', 'IN_REVIEW', 'COMPLETED'];
@@ -1529,6 +1688,10 @@ type ContractBase = Omit<
   readonly target: 'postgres';
   readonly targetFamily: 'sql';
   readonly roots: {
+    readonly AccountDeletionRecovery: {
+      readonly namespace: 'public' & NamespaceId;
+      readonly model: 'AccountDeletionRecovery';
+    };
     readonly AccountDeletionRequest: {
       readonly namespace: 'public' & NamespaceId;
       readonly model: 'AccountDeletionRequest';
@@ -1570,6 +1733,110 @@ type ContractBase = Omit<
     readonly namespaces: {
       readonly public: {
         readonly models: {
+          readonly AccountDeletionRecovery: {
+            readonly fields: {
+              readonly completedAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamp-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly createdAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamp-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly email: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly expiresAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamp-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly firebaseUid: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly lastError: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly lockUntil: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamp-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly status: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/enum@1';
+                  readonly typeParams: { readonly typeName: 'AccountDeletionRecoveryStatus' };
+                };
+              };
+              readonly tokenHash: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamp-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly userId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly userRole: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/enum@1';
+                  readonly typeParams: { readonly typeName: 'UserRole' };
+                };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'AccountDeletionRecovery';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly completedAt: { readonly column: 'completedAt' };
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly email: { readonly column: 'email' };
+                readonly expiresAt: { readonly column: 'expiresAt' };
+                readonly firebaseUid: { readonly column: 'firebaseUid' };
+                readonly id: { readonly column: 'id' };
+                readonly lastError: { readonly column: 'lastError' };
+                readonly lockUntil: { readonly column: 'lockUntil' };
+                readonly status: { readonly column: 'status' };
+                readonly tokenHash: { readonly column: 'tokenHash' };
+                readonly updatedAt: { readonly column: 'updatedAt' };
+                readonly userId: { readonly column: 'userId' };
+                readonly userRole: { readonly column: 'userRole' };
+              };
+            };
+          };
           readonly AccountDeletionRequest: {
             readonly fields: {
               readonly id: {
@@ -2514,6 +2781,55 @@ type ContractBase = Omit<
     readonly executionHash: ExecutionHash;
     readonly mutations: {
       readonly defaults: readonly [
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'AccountDeletionRecovery';
+            readonly field: 'createdAt';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: { readonly id: 'cuid2'; readonly kind: 'generator' };
+          readonly ref: {
+            readonly entry: 'AccountDeletionRecovery';
+            readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'AccountDeletionRecovery';
+            readonly field: 'lockUntil';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly onUpdate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'AccountDeletionRecovery';
+            readonly field: 'updatedAt';
+            readonly namespace: 'public';
+          };
+        },
         {
           readonly onCreate: { readonly id: 'cuid2'; readonly kind: 'generator' };
           readonly ref: {

@@ -143,4 +143,51 @@ export class FirebaseAdminService {
       customToken: await auth.createCustomToken(firebaseUser.uid),
     };
   }
+
+  async deleteUserIfExists(
+    uid: string,
+    expectedEmail?: string | null,
+  ): Promise<'deleted' | 'not_found'> {
+    const auth = this.auth;
+    const normalizedExpectedEmail = expectedEmail?.trim().toLowerCase();
+
+    if (normalizedExpectedEmail) {
+      let existingUser: UserRecord;
+      try {
+        existingUser = await auth.getUser(uid);
+      } catch (error) {
+        const code =
+          error instanceof Error && 'code' in error ? error.code : undefined;
+        if (code === 'auth/user-not-found') {
+          return 'not_found';
+        }
+        throw new ServiceUnavailableException(
+          'Firebase could not verify the authentication user. Please retry.',
+        );
+      }
+
+      if (
+        existingUser.email &&
+        existingUser.email.trim().toLowerCase() !== normalizedExpectedEmail
+      ) {
+        throw new ConflictException(
+          'Firebase account email does not match the deletion request.',
+        );
+      }
+    }
+
+    try {
+      await auth.deleteUser(uid);
+      return 'deleted';
+    } catch (error) {
+      const code =
+        error instanceof Error && 'code' in error ? error.code : undefined;
+      if (code === 'auth/user-not-found') {
+        return 'not_found';
+      }
+      throw new ServiceUnavailableException(
+        'Firebase could not delete the authentication user. Please retry.',
+      );
+    }
+  }
 }

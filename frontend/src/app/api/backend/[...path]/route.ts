@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   clearCookieOptions,
+  DELETION_RECOVERY_COOKIE_NAME,
+  DELETION_RECOVERY_MAX_AGE_SECONDS,
   hasExpectedOrigin,
   SESSION_COOKIE_NAME,
   secureCookieOptions,
@@ -43,11 +45,60 @@ async function proxyRequest(request: NextRequest, context: RouteContext) {
     headers.set("Authorization", `Bearer ${sessionToken}`);
   }
 
-  const body =
+  const recoveryCookie = request.cookies.get(DELETION_RECOVERY_COOKIE_NAME)?.value;
+
+  const isLogout = endpoint === "auth/logout" && method === "POST";
+  const isPrepareDeletion =
+    endpoint === "auth/account/deletion-intent" && method === "POST";
+  const isDeleteAccount = endpoint === "auth/account" && method === "DELETE";
+  const isRecoverDeletion =
+    endpoint === "auth/account/deletion-recovery" && method === "POST";
+
+  let body: ArrayBuffer | string | undefined =
     method === "GET" || method === "HEAD"
       ? undefined
       : await request.arrayBuffer();
-  const isLogout = endpoint === "auth/logout" && method === "POST";
+
+  if (isDeleteAccount && recoveryCookie) {
+    headers.set("x-deletion-recovery-token", recoveryCookie);
+  }
+
+  if (isRecoverDeletion) {
+    let parsedBody: Record<string, unknown> = {};
+    if (body instanceof ArrayBuffer && body.byteLength > 0) {
+      try {
+        const decoded = JSON.parse(new TextDecoder().decode(body)) as unknown;
+        if (decoded && typeof decoded === "object") {
+          parsedBody = decoded as Record<string, unknown>;
+        }
+      } catch {
+        // Keep parsedBody empty so missing token triggers 401 below.
+      }
+    }
+    const token =
+      typeof parsedBody.recoveryToken === "string" &&
+      parsedBody.recoveryToken.trim().length > 0
+        ? parsedBody.recoveryToken.trim()
+        : recoveryCookie;
+
+    if (!token) {
+      const response = NextResponse.json(
+        { message: "Invalid or expired deletion recovery token." },
+        { status: 401, headers: { "Cache-Control": "no-store" } },
+      );
+      if (recoveryCookie !== undefined) {
+        response.cookies.set(
+          DELETION_RECOVERY_COOKIE_NAME,
+          "",
+          clearCookieOptions(),
+        );
+      }
+      return response;
+    }
+
+    body = JSON.stringify({ recoveryToken: token });
+    headers.set("content-type", "application/json");
+  }
 
   try {
     const upstream = await fetch(apiUrl, {
@@ -94,6 +145,98 @@ async function proxyRequest(request: NextRequest, context: RouteContext) {
       return response;
     }
 
+    if (isPrepareDeletion && upstream.ok) {
+      const intent = (await upstream.json()) as {
+        recoveryToken?: unknown;
+        expiresAt?: unknown;
+      };
+      if (typeof intent.recoveryToken !== "string") {
+        return NextResponse.json(
+          { message: "Could not initialize account deletion recovery." },
+          { status: 502, headers: { "Cache-Control": "no-store" } },
+        );
+      }
+      const response = NextResponse.json(
+        { pending: true, expiresAt: intent.expiresAt ?? null },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+      response.cookies.set(
+        DELETION_RECOVERY_COOKIE_NAME,
+        intent.recoveryToken,
+        secureCookieOptions(DELETION_RECOVERY_MAX_AGE_SECONDS),
+      );
+      return response;
+    }
+
+    if (isDeleteAccount && !upstream.ok) {
+      const contentType = upstream.headers.get("content-type") ?? "";
+      if (contentType.includes("application/json")) {
+        try {
+          const payload = (await upstream.json()) as Record<string, unknown>;
+          const fallbackToken =
+            typeof payload.recoveryToken === "string"
+              ? payload.recoveryToken
+              : undefined;
+          const sanitizedPayload = { ...payload };
+          delete sanitizedPayload.recoveryToken;
+          const response = NextResponse.json(sanitizedPayload, {
+            status: upstream.status,
+            headers: { "Cache-Control": "no-store" },
+          });
+          if (upstream.status === 401 && sessionToken) {
+            response.cookies.set(
+              SESSION_COOKIE_NAME,
+              "",
+              clearCookieOptions(),
+            );
+          }
+          if (fallbackToken) {
+            response.cookies.set(
+              DELETION_RECOVERY_COOKIE_NAME,
+              fallbackToken,
+              secureCookieOptions(DELETION_RECOVERY_MAX_AGE_SECONDS),
+            );
+          }
+          return response;
+        } catch {
+          // Fall through to standard response handling if upstream error wasn't valid JSON.
+        }
+      }
+    }
+
+    if ((isDeleteAccount || isRecoverDeletion) && upstream.ok) {
+      let confirmedDeleted = false;
+      let payload: unknown = null;
+      try {
+        payload = await upstream.json();
+        confirmedDeleted =
+          Boolean(payload) &&
+          typeof payload === "object" &&
+          (payload as { deleted?: unknown }).deleted === true;
+      } catch {
+        confirmedDeleted = false;
+      }
+
+      if (!confirmedDeleted) {
+        return NextResponse.json(
+          { message: "The account deletion response could not be confirmed." },
+          { status: 502, headers: { "Cache-Control": "no-store" } },
+        );
+      }
+
+      const response = NextResponse.json(payload, {
+        status: upstream.status,
+        headers: { "Cache-Control": "no-store" },
+      });
+      response.cookies.set(SESSION_COOKIE_NAME, "", clearCookieOptions());
+      response.cookies.set(
+        DELETION_RECOVERY_COOKIE_NAME,
+        "",
+        clearCookieOptions(),
+      );
+      return response;
+    }
+
     const responseBody = [204, 205, 304].includes(upstream.status)
       ? null
       : upstream.body;
@@ -109,6 +252,16 @@ async function proxyRequest(request: NextRequest, context: RouteContext) {
     if (upstream.status === 401 && sessionToken) {
       response.cookies.set(
         SESSION_COOKIE_NAME,
+        "",
+        clearCookieOptions(),
+      );
+    }
+    if (
+      isRecoverDeletion &&
+      (upstream.status === 401 || upstream.status === 404)
+    ) {
+      response.cookies.set(
+        DELETION_RECOVERY_COOKIE_NAME,
         "",
         clearCookieOptions(),
       );

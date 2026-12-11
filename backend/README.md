@@ -117,12 +117,32 @@ for legacy accounts that have not migrated. Keep `PASSWORD_RESET_ENABLED=true`
 and the Resend sender configured during the transition; these legacy settings
 can be retired once every password account has moved to Firebase.
 
-### Account deletion requests
+### Immediate account deletion and recovery
 
-Signed-in users can submit one account deletion request from `/account`.
-Requests are stored as pending for review; submitting one does not immediately
-delete the account or its content. Review and any eventual deletion must be
-handled through the service's operational process.
+Signed-in users can permanently delete their account immediately from
+`/account`. Firebase identity removal and PostgreSQL account/data deletion are
+handled as a recoverable operation. A short-lived recovery credential is
+stored as a hash in PostgreSQL and in an HttpOnly browser cookie; if deletion
+is interrupted, the user can resume it from `/account` or `/login`.
+
+To inspect operations that have removed the Firebase identity but still need
+PostgreSQL cleanup, run the recovery CLI from the `backend` directory:
+
+```powershell
+npx tsx prisma/recover-account-deletion.ts --list
+```
+
+After confirming the recovery record and intended target, an operator can
+complete that record with:
+
+```powershell
+$env:RECOVERY_OPERATOR_CONFIRM = "true"
+npx tsx prisma/recover-account-deletion.ts --recovery-id "<recovery-id>"
+```
+
+The CLI requires the backend's configured database connection. Confirm the
+intended environment before running it; the recovery command deletes account
+data and must only be used for a verified incomplete deletion.
 
 When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
 

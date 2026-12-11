@@ -335,34 +335,160 @@ export function fetchCurrentUser() {
   return request<UserProfile>("/auth/me", {}, true);
 }
 
-export type AccountDeletionRequest = {
-  status: "PENDING" | "IN_REVIEW" | "COMPLETED";
-  requestedAt: string;
+export const PENDING_DELETION_STORAGE_KEY = "swepack-pending-account-deletion";
+
+export type PendingAccountDeletionState = {
+  expiresAt: string;
 };
 
-export type AccountDeletionRequestResponse = {
-  request: AccountDeletionRequest | null;
-};
-
-export async function fetchAccountDeletionRequest(): Promise<AccountDeletionRequest | null> {
-  const payload = await request<
-    AccountDeletionRequestResponse | AccountDeletionRequest | null
-  >("/auth/deletion-request", {}, true);
-  if (!payload) {
+export function getPendingAccountDeletion(): PendingAccountDeletionState | null {
+  if (
+    typeof window === "undefined" ||
+    typeof window.localStorage?.getItem !== "function"
+  ) {
     return null;
   }
-  if (typeof payload === "object" && "request" in payload) {
-    return payload.request ?? null;
+  try {
+    const raw = window.localStorage.getItem(PENDING_DELETION_STORAGE_KEY);
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw) as { expiresAt?: unknown };
+    if (typeof parsed.expiresAt !== "string") {
+      window.localStorage.removeItem(PENDING_DELETION_STORAGE_KEY);
+      return null;
+    }
+    const expiresAtMs = Date.parse(parsed.expiresAt);
+    if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) {
+      window.localStorage.removeItem(PENDING_DELETION_STORAGE_KEY);
+      return null;
+    }
+    return { expiresAt: parsed.expiresAt };
+  } catch {
+    return null;
   }
-  return payload;
 }
 
-export function requestAccountDeletion() {
-  return request<AccountDeletionRequest & { message: string }>(
-    "/auth/deletion-request",
-    { method: "POST" },
+export function setPendingAccountDeletion(expiresAt: string | null | undefined) {
+  if (
+    typeof window === "undefined" ||
+    typeof window.localStorage?.setItem !== "function"
+  ) {
+    return;
+  }
+  const value =
+    typeof expiresAt === "string" && expiresAt.trim().length > 0
+      ? expiresAt
+      : new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  try {
+    window.localStorage.setItem(
+      PENDING_DELETION_STORAGE_KEY,
+      JSON.stringify({ expiresAt: value }),
+    );
+  } catch {
+    // Ignore storage quota / privacy mode write errors; HttpOnly recovery cookie remains primary.
+  }
+}
+
+export function clearPendingAccountDeletion() {
+  if (
+    typeof window === "undefined" ||
+    typeof window.localStorage?.removeItem !== "function"
+  ) {
+    return;
+  }
+  try {
+    window.localStorage.removeItem(PENDING_DELETION_STORAGE_KEY);
+  } catch {
+    // Ignore storage cleanup errors.
+  }
+}
+
+export async function hasPendingAccountDeletionRecovery(): Promise<boolean> {
+  try {
+    const response = await fetch("/api/auth/deletion-recovery", {
+      method: "GET",
+      cache: "no-store",
+      credentials: "same-origin",
+    });
+    if (response.ok) {
+      const payload = (await response.json()) as {
+        hasPendingRecovery?: unknown;
+      };
+      const hasRecovery = payload.hasPendingRecovery === true;
+      if (!hasRecovery) {
+        clearPendingAccountDeletion();
+      }
+      return hasRecovery;
+    }
+  } catch {
+    // Fall back to local non-secret state marker when offline/unreachable.
+  }
+  return Boolean(getPendingAccountDeletion());
+}
+
+export type AccountDeletionResult = {
+  deleted: boolean;
+  alreadyCompleted?: boolean;
+  message: string;
+};
+
+export async function deleteAccount(confirmed = true) {
+  const intent = await request<{ pending?: boolean; expiresAt?: string | null }>(
+    "/auth/account/deletion-intent",
+    {
+      method: "POST",
+      body: JSON.stringify({ confirmed }),
+    },
     true,
   );
+  setPendingAccountDeletion(intent?.expiresAt);
+
+  const result = await request<AccountDeletionResult>(
+    "/auth/account",
+    {
+      method: "DELETE",
+      body: JSON.stringify({ confirmed }),
+    },
+    true,
+  );
+
+  if (result?.deleted !== true) {
+    throw new ApiError(
+      "We could not confirm account deletion completion. Please retry.",
+      502,
+    );
+  }
+
+  clearPendingAccountDeletion();
+  const firebaseAuth = getInitializedFirebaseAuth();
+  if (firebaseAuth) {
+    await signOut(firebaseAuth).catch(() => undefined);
+  }
+  return result;
+}
+
+export async function recoverAccountDeletion() {
+  const result = await request<AccountDeletionResult>(
+    "/auth/account/deletion-recovery",
+    {
+      method: "POST",
+      body: JSON.stringify({}),
+    },
+    false,
+  );
+  if (result?.deleted !== true) {
+    throw new ApiError(
+      "We could not confirm account deletion completion. Please retry.",
+      502,
+    );
+  }
+  clearPendingAccountDeletion();
+  const firebaseAuth = getInitializedFirebaseAuth();
+  if (firebaseAuth) {
+    await signOut(firebaseAuth).catch(() => undefined);
+  }
+  return result;
 }
 
 export function fetchAdminResources(search = "", status = "", page = 1) {

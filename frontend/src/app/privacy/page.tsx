@@ -60,21 +60,22 @@ export default function PrivacyPage() {
             </section>
             <section>
               <h2 className="text-base font-bold text-[var(--text)]">
-                Account deletion requests
+                Account deletion
               </h2>
               <p className="mt-2">
-                You can submit an account deletion request from your{" "}
+                You can permanently delete your account from your{" "}
                 <Link
                   className="font-semibold text-[var(--blue)]"
                   href="/account#delete-account"
                 >
                   account settings
                 </Link>
-                . A request is reviewed and does not delete your account
-                immediately. Your account and associated content remain
-                available while the request is pending. Data may be retained
-                where needed to operate or secure the service, or to meet
-                applicable obligations.
+                . Once confirmed, deletion takes effect immediately and
+                permanently removes your account and personal collections.
+                Resources you shared may remain attributed anonymously where
+                supported, and limited technical records may be retained where
+                needed to operate or secure the service, or to meet applicable
+                obligations.
               </p>
             </section>
             <section>

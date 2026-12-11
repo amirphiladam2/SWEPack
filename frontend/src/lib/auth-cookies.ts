@@ -1,7 +1,9 @@
 export const SESSION_COOKIE_NAME = "swepack_session";
+export const DELETION_RECOVERY_COOKIE_NAME = "swepack_deletion_recovery";
 export const GITHUB_STATE_COOKIE_NAME = "swepack_github_state";
 export const GITHUB_LINK_COOKIE_NAME = "swepack_github_link";
 export const SESSION_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
+export const DELETION_RECOVERY_MAX_AGE_SECONDS = 24 * 60 * 60;
 export const OAUTH_STATE_MAX_AGE_SECONDS = 10 * 60;
 
 export function secureCookieOptions(maxAge: number, path = "/") {

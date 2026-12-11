@@ -89,24 +89,24 @@ register(
   import.meta.url,
 );
 
-const { ApiError } = await import("@/lib/api");
 const { AccountDeletionSection } = await import("./account-deletion-section");
+const { PendingDeletionRecoveryCard } = await import(
+  "./pending-deletion-recovery-card"
+);
 
 function renderSection(
   overrides: Partial<React.ComponentProps<typeof AccountDeletionSection>> = {},
 ): string {
   return renderToStaticMarkup(
     React.createElement(AccountDeletionSection, {
-      isLoading: false,
-      isError: false,
-      isFetching: false,
-      deletionRequest: null,
+      isDialogOpen: false,
       confirmed: false,
+      isDeleting: false,
+      deleteError: "",
+      onOpenDialog: () => {},
+      onCloseDialog: () => {},
       onConfirmedChange: () => {},
-      isSubmitting: false,
-      submitError: "",
-      onSubmit: () => {},
-      onRetry: () => {},
+      onConfirmDelete: () => {},
       ...overrides,
     }),
   );
@@ -128,146 +128,190 @@ function findElements(
 }
 
 describe("AccountDeletionSection", () => {
-  it("renders explanatory copy, checkbox, and disabled submit button when no deletion request exists", () => {
-    const html = renderSection({ deletionRequest: null, confirmed: false });
-    assert.match(html, /Request account deletion/);
+  it("renders Delete my account trigger without opening the confirmation dialog by default", () => {
+    const html = renderSection();
+    assert.match(html, />Delete my account<\/button>/);
     assert.match(html, /href="\/privacy"/);
-    assert.match(html, /type="checkbox"/);
-    assert.match(html, /<button[^>]*disabled=""[^>]*>Submit deletion request<\/button>/);
+    assert.doesNotMatch(html, /role="dialog"/);
+    assert.doesNotMatch(html, /seven-day|grace period/i);
 
-    const enabledHtml = renderSection({ deletionRequest: null, confirmed: true });
-    assert.doesNotMatch(
-      enabledHtml,
-      /<button[^>]*disabled=""[^>]*>Submit deletion request<\/button>/,
-    );
-    assert.match(enabledHtml, />Submit deletion request<\/button>/);
-
-    let submits = 0;
-    const unconfirmedTree = AccountDeletionSection({
-      isLoading: false,
-      isError: false,
-      deletionRequest: null,
+    let opened = 0;
+    const tree = AccountDeletionSection({
+      isDialogOpen: false,
       confirmed: false,
-      onConfirmedChange: () => {},
-      isSubmitting: false,
-      submitError: "",
-      onSubmit: () => {
-        submits += 1;
+      isDeleting: false,
+      deleteError: "",
+      onOpenDialog: () => {
+        opened += 1;
       },
-      onRetry: () => {},
+      onCloseDialog: () => {},
+      onConfirmedChange: () => {},
+      onConfirmDelete: () => {},
     });
-    const unconfirmedForm = findElements(unconfirmedTree, (el) => el.type === "form")[0];
-    (unconfirmedForm.props.onSubmit as (e: { preventDefault: () => void }) => void)({
-      preventDefault: () => {},
+    const trigger = findElements(tree, (el) => el.type === "button")[0];
+    (trigger.props.onClick as () => void)();
+    assert.equal(opened, 1);
+  });
+
+  it("requires explicit confirmation inside the permanent deletion dialog before deleting", () => {
+    const unconfirmedHtml = renderSection({
+      isDialogOpen: true,
+      confirmed: false,
     });
-    assert.equal(submits, 0);
+    assert.match(unconfirmedHtml, /role="dialog"/);
+    assert.match(unconfirmedHtml, /Delete your account permanently\?/);
+    assert.match(unconfirmedHtml, /permanent and cannot be undone/);
+    assert.match(
+      unconfirmedHtml,
+      /<button[^>]*disabled=""[^>]*>Permanently delete my account<\/button>/,
+    );
+
+    const confirmedHtml = renderSection({
+      isDialogOpen: true,
+      confirmed: true,
+    });
+    assert.doesNotMatch(
+      confirmedHtml,
+      /<button[^>]*disabled=""[^>]*>Permanently delete my account<\/button>/,
+    );
+
+    let confirmations = 0;
+    const unconfirmedTree = AccountDeletionSection({
+      isDialogOpen: true,
+      confirmed: false,
+      isDeleting: false,
+      deleteError: "",
+      onOpenDialog: () => {},
+      onCloseDialog: () => {},
+      onConfirmedChange: () => {},
+      onConfirmDelete: () => {
+        confirmations += 1;
+      },
+    });
+    const unconfirmedForm = findElements(
+      unconfirmedTree,
+      (el) => el.type === "form",
+    )[0];
+    (
+      unconfirmedForm.props.onSubmit as (e: {
+        preventDefault: () => void;
+      }) => void
+    )({ preventDefault: () => {} });
+    assert.equal(confirmations, 0);
 
     const confirmedTree = AccountDeletionSection({
-      isLoading: false,
-      isError: false,
-      deletionRequest: null,
+      isDialogOpen: true,
       confirmed: true,
+      isDeleting: false,
+      deleteError: "",
+      onOpenDialog: () => {},
+      onCloseDialog: () => {},
       onConfirmedChange: () => {},
-      isSubmitting: false,
-      submitError: "",
-      onSubmit: () => {
-        submits += 1;
-      },
-      onRetry: () => {},
-    });
-    const confirmedForm = findElements(confirmedTree, (el) => el.type === "form")[0];
-    (confirmedForm.props.onSubmit as (e: { preventDefault: () => void }) => void)({
-      preventDefault: () => {},
-    });
-    assert.equal(submits, 1);
-  });
-
-  it("disables repeated submission while pending and renders pending status after submission", () => {
-    const submittingHtml = renderSection({
-      deletionRequest: null,
-      confirmed: true,
-      isSubmitting: true,
-    });
-    assert.match(submittingHtml, /aria-busy="true"/);
-    assert.match(submittingHtml, /Submitting request…/);
-    assert.match(submittingHtml, /<button[^>]*disabled=""[^>]*>/);
-
-    let submits = 0;
-    const pendingTree = AccountDeletionSection({
-      isLoading: false,
-      isError: false,
-      deletionRequest: null,
-      confirmed: true,
-      isSubmitting: true,
-      submitError: "",
-      onConfirmedChange: () => {},
-      onSubmit: () => {
-        submits += 1;
-      },
-      onRetry: () => {},
-    });
-    const pendingForm = findElements(pendingTree, (el) => el.type === "form")[0];
-    (pendingForm.props.onSubmit as (e: { preventDefault: () => void }) => void)({
-      preventDefault: () => {},
-    });
-    assert.equal(submits, 0);
-
-    const pendingHtml = renderSection({
-      deletionRequest: {
-        status: "PENDING",
-        requestedAt: "2026-12-11T10:00:00.000Z",
+      onConfirmDelete: () => {
+        confirmations += 1;
       },
     });
-    assert.match(
-      pendingHtml,
-      /Your request is pending\. No account data has been deleted\. Submitted 12\/11\/2026\./,
-    );
-    assert.doesNotMatch(pendingHtml, /Submit deletion request/);
-    assert.doesNotMatch(pendingHtml, /type="checkbox"/);
-  });
-
-  it("renders an actionable status-check error and Retry button that triggers refetch", () => {
-    let retries = 0;
-    const errorHtml = renderSection({
-      isError: true,
-      error: new ApiError("Service temporarily unavailable.", 503),
-      onRetry: () => {
-        retries += 1;
-      },
-    });
-    assert.match(
-      errorHtml,
-      /We couldn&#x27;t check your request status: Service temporarily unavailable\./,
-    );
-    assert.match(errorHtml, /<button[^>]*type="button"[^>]*>Retry<\/button>/);
-
-    const element = AccountDeletionSection({
-      isLoading: false,
-      isError: true,
-      isFetching: false,
-      error: new ApiError("Service temporarily unavailable.", 503),
-      deletionRequest: null,
-      confirmed: false,
-      onConfirmedChange: () => {},
-      isSubmitting: false,
-      submitError: "",
-      onSubmit: () => {},
-      onRetry: () => {
-        retries += 1;
-      },
-    });
-    const retryButton = findElements(
-      element,
-      (el) => el.type === "button" && el.props.children === "Retry",
+    const confirmedForm = findElements(
+      confirmedTree,
+      (el) => el.type === "form",
     )[0];
-    assert.ok(retryButton);
-    (retryButton.props.onClick as () => void)();
-    assert.equal(retries, 1);
+    (
+      confirmedForm.props.onSubmit as (e: {
+        preventDefault: () => void;
+      }) => void
+    )({ preventDefault: () => {} });
+    assert.equal(confirmations, 1);
+  });
 
-    const retryingHtml = renderSection({
-      isError: true,
-      isFetching: true,
+  it("prevents duplicate deletes while in flight and renders retry state after partial failures", () => {
+    const deletingHtml = renderSection({
+      isDialogOpen: true,
+      confirmed: true,
+      isDeleting: true,
     });
-    assert.match(retryingHtml, /<button[^>]*disabled=""[^>]*>Retrying…<\/button>/);
+    assert.match(deletingHtml, /aria-busy="true"/);
+    assert.match(deletingHtml, /Deleting account…/);
+
+    let confirmations = 0;
+    const inFlightTree = AccountDeletionSection({
+      isDialogOpen: true,
+      confirmed: true,
+      isDeleting: true,
+      deleteError: "",
+      onOpenDialog: () => {},
+      onCloseDialog: () => {},
+      onConfirmedChange: () => {},
+      onConfirmDelete: () => {
+        confirmations += 1;
+      },
+    });
+    const form = findElements(inFlightTree, (el) => el.type === "form")[0];
+    (
+      form.props.onSubmit as (e: { preventDefault: () => void }) => void
+    )({ preventDefault: () => {} });
+    assert.equal(confirmations, 0);
+
+    const errorHtml = renderSection({
+      isDialogOpen: true,
+      confirmed: true,
+      isDeleting: false,
+      deleteError:
+        "Your sign-in credentials were removed, but we could not finish deleting your account data. Retry now to complete deletion.",
+    });
+    assert.match(errorHtml, /role="alert"/);
+    assert.match(errorHtml, /Retry now to complete deletion/);
+    assert.match(errorHtml, />Retry permanent deletion<\/button>/);
+  });
+});
+
+describe("PendingDeletionRecoveryCard", () => {
+  it("renders unauthenticated resume UI, handles in-flight clicks, and surfaces expired recovery notices without claiming deletion succeeded", () => {
+    const hiddenHtml = renderToStaticMarkup(
+      React.createElement(PendingDeletionRecoveryCard, {
+        hasPendingRecovery: false,
+        isRecovering: false,
+        recoveryError: "",
+        onResumeDeletion: () => {},
+      }),
+    );
+    assert.equal(hiddenHtml, "");
+
+    const pendingHtml = renderToStaticMarkup(
+      React.createElement(PendingDeletionRecoveryCard, {
+        hasPendingRecovery: true,
+        isRecovering: false,
+        recoveryError: "",
+        onResumeDeletion: () => {},
+      }),
+    );
+    assert.match(pendingHtml, /Incomplete account deletion/);
+    assert.match(pendingHtml, />Complete account deletion<\/button>/);
+
+    let resumed = 0;
+    const activeTree = PendingDeletionRecoveryCard({
+      hasPendingRecovery: true,
+      isRecovering: false,
+      recoveryError: "",
+      onResumeDeletion: () => {
+        resumed += 1;
+      },
+    });
+    const resumeButton = findElements(activeTree, (el) => el.type === "button")[0];
+    (resumeButton.props.onClick as () => void)();
+    assert.equal(resumed, 1);
+
+    const expiredNoticeHtml = renderToStaticMarkup(
+      React.createElement(PendingDeletionRecoveryCard, {
+        hasPendingRecovery: false,
+        isRecovering: false,
+        recoveryError: "",
+        recoveryNotice:
+          "This incomplete deletion recovery session has expired or was already completed. Sign in again to check your account status.",
+        onResumeDeletion: () => {},
+      }),
+    );
+    assert.match(expiredNoticeHtml, /Account deletion recovery unavailable/);
+    assert.match(expiredNoticeHtml, /Sign in again to check your account status/);
+    assert.doesNotMatch(expiredNoticeHtml, /Complete account deletion/);
   });
 });
