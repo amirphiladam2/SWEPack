@@ -15,6 +15,11 @@ import { LoginDto } from './dto/login.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { FirebaseAdminService } from './firebase-admin.service';
 
+type AccountDeletionRequestSummary = {
+  status: 'PENDING' | 'IN_REVIEW' | 'COMPLETED';
+  requestedAt: Date;
+};
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
@@ -177,14 +182,17 @@ export class AuthService {
     return { message: 'You have been signed out.' };
   }
 
-  getAccountDeletionRequest(userId: string) {
-    return this.prisma.accountDeletionRequest.findUnique({
+  async getAccountDeletionRequest(
+    userId: string,
+  ): Promise<{ request: AccountDeletionRequestSummary | null }> {
+    const request = (await this.prisma.accountDeletionRequest.findUnique({
       where: { userId },
       select: {
         status: true,
         requestedAt: true,
       },
-    });
+    })) as AccountDeletionRequestSummary | null;
+    return { request: request ?? null };
   }
 
   async requestAccountDeletion(userId: string) {

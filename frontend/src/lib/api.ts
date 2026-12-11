@@ -72,7 +72,14 @@ async function request<T>(
     }
     throw new ApiError(message, response.status);
   }
-  return (await response.json()) as T;
+  if (response.status === 204 || response.status === 205) {
+    return null as T;
+  }
+  const text = await response.text();
+  if (!text.trim()) {
+    return null as T;
+  }
+  return JSON.parse(text) as T;
 }
 
 async function migrateLegacyLogin(input: LoginInput) {
@@ -333,12 +340,21 @@ export type AccountDeletionRequest = {
   requestedAt: string;
 };
 
-export function fetchAccountDeletionRequest() {
-  return request<AccountDeletionRequest | null>(
-    "/auth/deletion-request",
-    {},
-    true,
-  );
+export type AccountDeletionRequestResponse = {
+  request: AccountDeletionRequest | null;
+};
+
+export async function fetchAccountDeletionRequest(): Promise<AccountDeletionRequest | null> {
+  const payload = await request<
+    AccountDeletionRequestResponse | AccountDeletionRequest | null
+  >("/auth/deletion-request", {}, true);
+  if (!payload) {
+    return null;
+  }
+  if (typeof payload === "object" && "request" in payload) {
+    return payload.request ?? null;
+  }
+  return payload;
 }
 
 export function requestAccountDeletion() {

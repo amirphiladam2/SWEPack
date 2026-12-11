@@ -17,12 +17,17 @@ import { GithubOAuthService } from './github-oauth.service';
 
 describe('AuthController', () => {
   let controller: AuthController;
+  const authService = {
+    getAccountDeletionRequest: jest.fn(),
+    requestAccountDeletion: jest.fn(),
+  };
 
   beforeEach(async () => {
+    jest.clearAllMocks();
     const module: TestingModule = await Test.createTestingModule({
       controllers: [AuthController],
       providers: [
-        { provide: AuthService, useValue: {} },
+        { provide: AuthService, useValue: authService },
         { provide: GithubOAuthService, useValue: {} },
       ],
     }).compile();
@@ -42,6 +47,19 @@ describe('AuthController', () => {
         'getAccountDeletionRequest',
         'requestAccountDeletion',
       ]),
+    );
+  });
+
+  it('delegates getAccountDeletionRequest for the authenticated user and preserves { request: null }', async () => {
+    authService.getAccountDeletionRequest.mockResolvedValue({ request: null });
+
+    await expect(
+      controller.getAccountDeletionRequest({
+        user: { userId: 'user-1' },
+      } as never),
+    ).resolves.toEqual({ request: null });
+    expect(authService.getAccountDeletionRequest).toHaveBeenCalledWith(
+      'user-1',
     );
   });
 });

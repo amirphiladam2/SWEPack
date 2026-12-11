@@ -233,6 +233,18 @@ describe('AuthService', () => {
     });
   });
 
+  it('returns { request: null } when the signed-in user has no deletion request', async () => {
+    prisma.accountDeletionRequest.findUnique.mockResolvedValue(null);
+
+    await expect(service.getAccountDeletionRequest('user-1')).resolves.toEqual({
+      request: null,
+    });
+    expect(prisma.accountDeletionRequest.findUnique).toHaveBeenCalledWith({
+      where: { userId: 'user-1' },
+      select: { status: true, requestedAt: true },
+    });
+  });
+
   it('returns the deletion request belonging to the signed-in user', async () => {
     const requestedAt = new Date('2026-10-22T12:00:00.000Z');
     prisma.accountDeletionRequest.findUnique.mockResolvedValue({
@@ -241,8 +253,10 @@ describe('AuthService', () => {
     });
 
     await expect(service.getAccountDeletionRequest('user-1')).resolves.toEqual({
-      status: 'PENDING',
-      requestedAt,
+      request: {
+        status: 'PENDING',
+        requestedAt,
+      },
     });
     expect(prisma.accountDeletionRequest.findUnique).toHaveBeenCalledWith({
       where: { userId: 'user-1' },

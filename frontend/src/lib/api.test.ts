@@ -79,9 +79,11 @@ register(
 
 const {
   ApiError,
+  fetchAccountDeletionRequest,
   fetchCategories,
   fetchCurrentUser,
   fetchResources,
+  requestAccountDeletion,
   submitResource,
 } = await import("./api");
 
@@ -279,5 +281,101 @@ describe("frontend API client request credentials", () => {
         process.env.NEXT_PUBLIC_API_URL = prevApiUrl;
       }
     }
+  });
+
+  it("parses normalized { request: null } and existing deletion-request payloads", async () => {
+    const existing = {
+      status: "PENDING" as const,
+      requestedAt: "2026-12-11T10:00:00.000Z",
+    };
+    let responseIndex = 0;
+    globalThis.fetch = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      calls.push({ input, init });
+      responseIndex += 1;
+      if (responseIndex === 1) {
+        return new Response(JSON.stringify({ request: null }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (responseIndex === 2) {
+        return new Response(JSON.stringify({ request: existing }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(
+        JSON.stringify({ ...existing, message: "Submitted for review." }),
+        {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        },
+      );
+    }) as typeof fetch;
+
+    const emptyRequest = await fetchAccountDeletionRequest();
+    assert.equal(emptyRequest, null);
+    assert.equal(calls[0].input, "/api/backend/auth/deletion-request");
+
+    const loadedRequest = await fetchAccountDeletionRequest();
+    assert.deepEqual(loadedRequest, existing);
+
+    const submitted = await requestAccountDeletion();
+    assert.equal(submitted.status, "PENDING");
+    assert.equal(submitted.requestedAt, existing.requestedAt);
+    assert.equal(calls[2].init?.method, "POST");
+  });
+
+  it("handles empty 204/200 responses safely without masking real HTTP errors", async () => {
+    let mode = 0;
+    globalThis.fetch = (async () => {
+      mode += 1;
+      if (mode === 1) {
+        return new Response(null, { status: 204 });
+      }
+      if (mode === 2) {
+        return new Response("", { status: 200 });
+      }
+      return new Response("", { status: 502 });
+    }) as typeof fetch;
+
+    assert.equal(await fetchAccountDeletionRequest(), null);
+    assert.equal(await fetchAccountDeletionRequest(), null);
+    await assert.rejects(
+      () => fetchAccountDeletionRequest(),
+      (error: unknown) => error instanceof ApiError && error.status === 502,
+    );
+  });
+
+  it("supports legacy bare { status, requestedAt } responses and rejects malformed non-empty HTTP 200 JSON", async () => {
+    const legacy = {
+      status: "IN_REVIEW" as const,
+      requestedAt: "2026-12-11T12:00:00.000Z",
+    };
+    let mode = 0;
+    globalThis.fetch = (async () => {
+      mode += 1;
+      if (mode === 1) {
+        return new Response(JSON.stringify(legacy), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response("{malformed-json", {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const loadedLegacy = await fetchAccountDeletionRequest();
+    assert.deepEqual(loadedLegacy, legacy);
+
+    await assert.rejects(
+      () => fetchAccountDeletionRequest(),
+      (error: unknown) => error instanceof SyntaxError,
+    );
   });
 });
