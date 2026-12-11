@@ -3,6 +3,7 @@
 import {
   Check,
   FileText,
+  Loader2,
   Pencil,
   Plus,
   RefreshCw,
@@ -15,6 +16,17 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
+import {
+  type InFlightModeration,
+  type ResourceStatus,
+  adjustSummaryCounts,
+  applyOptimisticResourceList,
+  executeResourceStatusModeration,
+  formatModerationErrorMessage,
+  reconcileResourcesWithInFlight,
+  reconcileSummaryWithInFlight,
+  rollbackOptimisticResourceList,
+} from "@/lib/admin-moderation";
 import {
   ApiError,
   createCategory,
@@ -79,18 +91,40 @@ export default function AdminPage() {
   const [categoryDescription, setCategoryDescription] = useState("");
   const [tagName, setTagName] = useState("");
   const [isSaving, setIsSaving] = useState(false);
+  const [processingActions, setProcessingActions] = useState<
+    Record<string, ResourceStatus | undefined>
+  >({});
+  const inFlightModerationsRef = useRef(new Map<string, InFlightModeration>());
+  const searchRef = useRef(search);
+  const statusRef = useRef(status);
   const resourceLoadId = useRef(0);
   const hasLoadedInitialData = useRef(false);
+
+  useEffect(() => {
+    searchRef.current = search;
+    statusRef.current = status;
+  }, [search, status]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 4500);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
   async function loadData() {
     setLoading(true);
     setError("");
     try {
       const [, resourceSummary] = await Promise.all([
-        loadResources(),
+        loadResources(searchRef.current, statusRef.current),
         fetchAdminSummary(),
       ]);
-      setSummary(resourceSummary);
+      setSummary(
+        reconcileSummaryWithInFlight(
+          resourceSummary,
+          inFlightModerationsRef.current,
+        ),
+      );
     } catch (requestError) {
       if (requestError instanceof ApiError && requestError.status === 401) {
         router.push("/login");
@@ -106,11 +140,51 @@ export default function AdminPage() {
     }
   }
 
-  async function loadResources() {
+  async function loadResources(
+    querySearch = searchRef.current,
+    queryStatus = statusRef.current,
+  ) {
     const loadId = ++resourceLoadId.current;
-    const resourceResponse = await fetchAdminResources(search, status);
+    const resourceResponse = await fetchAdminResources(querySearch, queryStatus);
     if (loadId === resourceLoadId.current) {
-      setResources(resourceResponse.data);
+      setResources(
+        reconcileResourcesWithInFlight(
+          resourceResponse.data,
+          inFlightModerationsRef.current,
+          queryStatus,
+        ),
+      );
+    }
+  }
+
+  async function reconcileAdminData() {
+    try {
+      const activeSearch = searchRef.current;
+      const activeStatus = statusRef.current;
+      const loadId = ++resourceLoadId.current;
+      const [resourceResponse, resourceSummary] = await Promise.all([
+        fetchAdminResources(activeSearch, activeStatus),
+        fetchAdminSummary(),
+      ]);
+      if (loadId === resourceLoadId.current) {
+        setResources(
+          reconcileResourcesWithInFlight(
+            resourceResponse.data,
+            inFlightModerationsRef.current,
+            activeStatus,
+          ),
+        );
+      }
+      setSummary(
+        reconcileSummaryWithInFlight(
+          resourceSummary,
+          inFlightModerationsRef.current,
+        ),
+      );
+    } catch (requestError) {
+      if (requestError instanceof ApiError && requestError.status === 401) {
+        router.push("/login");
+      }
     }
   }
 
@@ -162,7 +236,7 @@ export default function AdminPage() {
     const timeout = window.setTimeout(() => {
       setLoading(true);
       setError("");
-      void loadResources()
+      void loadResources(search, status)
         .catch((requestError) => {
           if (requestError instanceof ApiError && requestError.status === 401) {
             router.push("/login");
@@ -188,16 +262,89 @@ export default function AdminPage() {
     // Taxonomy is loaded once after access is confirmed.
   }, [isAdmin]);
 
-  async function changeStatus(resource: BackendResource, nextStatus: BackendResource["status"]) {
-    setError("");
-    try {
-      await updateResourceStatus(resource.id, nextStatus);
-      await queryClient.invalidateQueries({ queryKey: ["resources"] });
-      setNotice(`Resource ${nextStatus.toLowerCase()}.`);
-      await loadData();
-    } catch (requestError) {
-      setError(errorMessage(requestError));
-    }
+  function setResourceProcessing(
+    resourceId: string,
+    activeStatus: ResourceStatus | null,
+  ) {
+    setProcessingActions((prev) => {
+      if (activeStatus === null) {
+        if (!(resourceId in prev)) return prev;
+        const next = { ...prev };
+        delete next[resourceId];
+        return next;
+      }
+      return { ...prev, [resourceId]: activeStatus };
+    });
+  }
+
+  async function changeStatus(
+    resource: BackendResource,
+    nextStatus: ResourceStatus,
+    previousIndex: number,
+  ) {
+    await executeResourceStatusModeration({
+      resource,
+      previousIndex,
+      nextStatus,
+      inFlight: inFlightModerationsRef.current,
+      applyOptimistic: () => {
+        const activeStatusFilter = statusRef.current;
+        setResources((prev) =>
+          applyOptimisticResourceList(
+            prev,
+            resource.id,
+            nextStatus,
+            activeStatusFilter,
+          ),
+        );
+        setSummary((prev) =>
+          adjustSummaryCounts(prev, resource.status, nextStatus),
+        );
+      },
+      rollbackOptimistic: (entry) => {
+        const activeStatusFilter = statusRef.current;
+        setResources((prev) =>
+          rollbackOptimisticResourceList(prev, entry, activeStatusFilter),
+        );
+        setSummary((prev) =>
+          adjustSummaryCounts(
+            prev,
+            entry.nextStatus,
+            entry.previousResource.status,
+          ),
+        );
+      },
+      setProcessing: setResourceProcessing,
+      clearFeedback: () => {
+        setError("");
+        setNotice("");
+      },
+      showSuccess: (message) => {
+        setNotice(message);
+      },
+      showError: (requestError) => {
+        if (requestError instanceof ApiError && requestError.status === 401) {
+          router.push("/login");
+          return;
+        }
+        setError(
+          formatModerationErrorMessage(
+            resource.title,
+            nextStatus,
+            errorMessage(requestError),
+          ),
+        );
+      },
+      mutateStatus: updateResourceStatus,
+      invalidatePublicResources: async () => {
+        try {
+          await queryClient.invalidateQueries({ queryKey: ["resources"] });
+        } catch {
+          // Cache invalidation is best-effort after server confirmation.
+        }
+      },
+      reconcileServerData: reconcileAdminData,
+    });
   }
 
   async function removeResource(resource: BackendResource) {
@@ -326,9 +473,9 @@ export default function AdminPage() {
           </button>
         </div>
 
-        {(error || notice) && (
-          <div className={`mt-6 rounded-lg border p-3 text-xs ${error ? "border-red-200 bg-red-50 text-red-700" : "border-green-200 bg-green-50 text-green-700"}`} role={error ? "alert" : "status"}>
-            {error || notice}
+        {error && (
+          <div className="mt-6 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700" role="alert">
+            {error}
           </div>
         )}
 
@@ -366,17 +513,67 @@ export default function AdminPage() {
                 <table className="w-full min-w-[900px] text-left text-xs">
                   <thead className="border-b border-[var(--line)] bg-[var(--surface-muted)] text-[var(--muted)]"><tr><th className="px-4 py-3 font-semibold">Resource</th><th className="px-4 py-3 font-semibold">Submitted by</th><th className="px-4 py-3 font-semibold">Status</th><th className="px-4 py-3 font-semibold">Created</th><th className="px-4 py-3 text-right font-semibold">Actions</th></tr></thead>
                   <tbody>
-                    {resources.map((resource) => <tr className="border-b border-[var(--line)] last:border-0" key={resource.id}>
-                      <td className="max-w-[330px] px-4 py-4"><p className="font-semibold">{resource.title}</p><a className="mt-1 block truncate text-[var(--blue)] hover:underline" href={resource.url} target="_blank" rel="noreferrer">{resource.url}</a></td>
-                      <td className="px-4 py-4 text-[var(--muted)]">{resource.submittedBy?.email ?? "Unknown"}</td>
-                      <td className="px-4 py-4"><span className={`rounded-full px-2 py-1 text-[10px] font-bold ${statusClass(resource.status)}`}>{resource.status}</span></td>
-                      <td className="px-4 py-4 text-[var(--muted)]">{new Date(resource.createdAt).toLocaleDateString()}</td>
-                      <td className="px-4 py-4"><div className="flex justify-end gap-2">
-                        {resource.status === "PENDING" && <><button aria-label={`Approve ${resource.title}`} className="rounded-lg bg-green-600 p-2 text-white hover:bg-green-700" onClick={() => void changeStatus(resource, "PUBLISHED")}><Check size={14} /></button><button aria-label={`Reject ${resource.title}`} className="rounded-lg bg-red-600 p-2 text-white hover:bg-red-700" onClick={() => void changeStatus(resource, "REJECTED")}><X size={14} /></button></>}
-                        <button aria-label={`Edit ${resource.title}`} className="rounded-lg border border-[var(--line)] p-2 text-[var(--muted)] hover:bg-[var(--surface-muted)]" onClick={() => setEditingResource(resource)}><Pencil size={14} /></button>
-                        <button aria-label={`Delete ${resource.title}`} className="rounded-lg border border-red-200 p-2 text-red-600 hover:bg-red-50" onClick={() => void removeResource(resource)}><Trash2 size={14} /></button>
-                      </div></td>
-                    </tr>)}
+                    {resources.map((resource, index) => {
+                      const processingStatus = processingActions[resource.id];
+                      const isProcessing = processingStatus !== undefined;
+                      const isApproving = processingStatus === "PUBLISHED";
+                      const isRejecting = processingStatus === "REJECTED";
+                      const showModerationActions =
+                        resource.status === "PENDING" || isProcessing;
+
+                      return (
+                        <tr className="border-b border-[var(--line)] last:border-0" key={resource.id}>
+                          <td className="max-w-[330px] px-4 py-4"><p className="font-semibold">{resource.title}</p><a className="mt-1 block truncate text-[var(--blue)] hover:underline" href={resource.url} target="_blank" rel="noreferrer">{resource.url}</a></td>
+                          <td className="px-4 py-4 text-[var(--muted)]">{resource.submittedBy?.email ?? "Unknown"}</td>
+                          <td className="px-4 py-4"><span className={`rounded-full px-2 py-1 text-[10px] font-bold ${statusClass(resource.status)}`}>{resource.status}</span></td>
+                          <td className="px-4 py-4 text-[var(--muted)]">{new Date(resource.createdAt).toLocaleDateString()}</td>
+                          <td className="px-4 py-4"><div className="flex justify-end gap-2">
+                            {showModerationActions && (
+                              <>
+                                <button
+                                  type="button"
+                                  aria-label={`Approve ${resource.title}`}
+                                  aria-busy={isApproving}
+                                  disabled={isProcessing}
+                                  className="inline-flex items-center justify-center rounded-lg bg-green-600 p-2 text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
+                                  onClick={() => void changeStatus(resource, "PUBLISHED", index)}
+                                >
+                                  {isApproving ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Check size={14} />}
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`Reject ${resource.title}`}
+                                  aria-busy={isRejecting}
+                                  disabled={isProcessing}
+                                  className="inline-flex items-center justify-center rounded-lg bg-red-600 p-2 text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
+                                  onClick={() => void changeStatus(resource, "REJECTED", index)}
+                                >
+                                  {isRejecting ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <X size={14} />}
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              aria-label={`Edit ${resource.title}`}
+                              disabled={isProcessing}
+                              className="rounded-lg border border-[var(--line)] p-2 text-[var(--muted)] hover:bg-[var(--surface-muted)] disabled:cursor-not-allowed disabled:opacity-50"
+                              onClick={() => setEditingResource(resource)}
+                            >
+                              <Pencil size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Delete ${resource.title}`}
+                              disabled={isProcessing}
+                              className="rounded-lg border border-red-200 p-2 text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                              onClick={() => void removeResource(resource)}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div></td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -390,6 +587,24 @@ export default function AdminPage() {
         )}
       </main>
       {editingResource && <ResourceEditor resource={editingResource} categories={categories} onClose={() => setEditingResource(null)} onSubmit={saveResource} isSaving={isSaving} />}
+      {notice && (
+        <div
+          className="fixed bottom-5 right-5 z-40 flex max-w-sm items-center gap-3 rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-xs font-medium text-green-800 shadow-lg"
+          role="status"
+          aria-live="polite"
+        >
+          <Check size={15} className="shrink-0 text-green-600" aria-hidden="true" />
+          <span className="flex-1">{notice}</span>
+          <button
+            type="button"
+            aria-label="Dismiss notification"
+            className="rounded p-0.5 text-green-700 hover:bg-green-100"
+            onClick={() => setNotice("")}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
     </>
   );
 }
