@@ -12,6 +12,7 @@ async function inspectArtifact() {
 
   const build = {
     ...service.build,
+    dir: path.resolve(cwd, service.build.dir),
     module: service.build.module.startsWith('file:')
       ? service.build.module
       : pathToFileURL(path.resolve(cwd, service.build.module)).href,
@@ -60,6 +61,24 @@ async function inspectArtifact() {
     }
   }
   console.log('[Artifact] All required compiled NestJS files verified in bundle.');
+
+  const buildInfoPath = path.join(bundleSubdir, 'build-info.json');
+  if (!fs.existsSync(buildInfoPath)) {
+    throw new Error('build-info.json missing from deployment bundle');
+  }
+  const buildInfo = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8'));
+  for (const key of [
+    'gitCommitSha',
+    'gitWorkingTreeDirty',
+    'packageLockSha256',
+    'nodeVersion',
+    'buildTimestamp',
+  ]) {
+    if (!(key in buildInfo)) {
+      throw new Error(`Build provenance field missing from manifest: ${key}`);
+    }
+  }
+  console.log('[Artifact] Build provenance manifest verified in bundle.');
 
   // Verify main.mjs exists at root of artifact
   if (!fs.existsSync(path.join(artifactDir, 'main.mjs'))) {

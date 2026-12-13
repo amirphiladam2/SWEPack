@@ -40,7 +40,7 @@ The project is a monorepo with a Next.js web application and a NestJS REST API b
 
 ### Prerequisites
 
-- Node.js 20.19 or newer (Node.js 22 LTS recommended).
+- Node.js 22.18.0 or newer (required by the Prisma 8/Composer build toolchain).
 - npm.
 - A running PostgreSQL database for the API.
 
@@ -187,7 +187,7 @@ Run commands from the relevant application directory.
 
 ```powershell
 npm run start:dev       # Start NestJS with watch mode
-npm run build           # Compile the API
+npm run build           # Clean-install backend dependencies, then compile the API
 npm run start:prod      # Run the compiled API
 npm test -- --runInBand # Run unit tests
 npm run test:e2e        # Run end-to-end tests
@@ -195,6 +195,11 @@ npx prisma generate --config prisma7.config.ts
 npx prisma migrate dev --config prisma7.config.ts
 npx prisma migrate deploy --config prisma7.config.ts
 ```
+
+For Prisma Compute, `npm run build` installs the locked backend dependencies with
+`npm ci` before generation and compilation. The build writes
+`dist/build-info.json`; Compute startup logs its source, lockfile, Node version
+and build timestamp alongside the Bun runtime version.
 
 ### Frontend
 

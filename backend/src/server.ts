@@ -1,7 +1,19 @@
 import 'dotenv/config';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import service from '../service.js';
 
 process.env.COMPOSER_ENTRY = 'true';
+
+const buildInfo = JSON.parse(
+  readFileSync(resolve(__dirname, '../build-info.json'), 'utf8'),
+) as {
+  gitCommitSha: string;
+  gitWorkingTreeDirty: boolean | null;
+  packageLockSha256: string;
+  nodeVersion: string;
+  buildTimestamp: string;
+};
 
 let port: number | undefined;
 
@@ -43,6 +55,13 @@ if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET?.trim()) {
 }
 
 async function start() {
+  console.info(
+    '[Build provenance]',
+    JSON.stringify({
+      ...buildInfo,
+      bunVersion: process.versions.bun ?? 'unknown',
+    }),
+  );
   const { bootstrap } = await import('./main.js');
   await bootstrap(port);
 }

@@ -6,8 +6,9 @@
   "private": true,
   "license": "MIT",
   "scripts": {
-    "prebuild": "prisma7 generate --config prisma7.config.ts",
+    "prebuild": "npm ci && prisma7 generate --config prisma7.config.ts",
     "build": "nest build",
+    "postbuild": "node scripts/write-build-info.cjs",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
     "start:dev": "nest start --watch",
@@ -81,9 +82,16 @@
     "typescript-eslint": "^8.20.0"
   },
   "overrides": {
+    "@prisma/config": {
+      "effect": "3.22.1"
+    },
+    "body-parser": "2.4.0",
+    "cross-spawn": "7.1.1",
+    "multer": "2.5.0",
     "@effect/platform-node": {
       "effect": "4.1.4"
-    }
+    },
+    "websocket-driver": "0.8.3"
   },
   "jest": {
     "moduleFileExtensions": [
