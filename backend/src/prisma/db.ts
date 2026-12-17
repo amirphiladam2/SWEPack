@@ -4,21 +4,39 @@ import contractJson from './contract.json';
 
 export type { Contract };
 
-let cachedContract: any = null;
-let cachedClient: any = null;
+type PostgresStaticModule = typeof import('@prisma/orm-postgres/static');
+type PostgresRuntimeModule = typeof import('@prisma/orm-postgres/runtime');
 
-export async function getContract(): Promise<Contract> {
+let cachedContract: Contract | null = null;
+let cachedClient: unknown = null;
+
+export type Prisma8ClientDeps = {
+  loadContractFromJson?: () => Promise<
+    PostgresStaticModule['contractFromJson']
+  >;
+  loadPostgres?: () => Promise<PostgresRuntimeModule['default']>;
+};
+
+export async function getContract(deps?: Prisma8ClientDeps): Promise<Contract> {
   if (!cachedContract) {
-    const { contractFromJson } = await import('@prisma/orm-postgres/static');
-    cachedContract = contractFromJson(contractJson as any);
+    const contractFromJson = deps?.loadContractFromJson
+      ? await deps.loadContractFromJson()
+      : (await import('@prisma/orm-postgres/static')).contractFromJson;
+    cachedContract = contractFromJson<Contract>(contractJson);
   }
   return cachedContract;
 }
 
-export async function getPrisma8Client(url?: string, max?: number) {
+export async function getPrisma8Client(
+  url?: string,
+  max?: number,
+  deps?: Prisma8ClientDeps,
+): Promise<unknown> {
   if (!cachedClient) {
-    const contract = await getContract();
-    const { default: postgres } = await import('@prisma/orm-postgres/runtime');
+    const contract = await getContract(deps);
+    const postgres = deps?.loadPostgres
+      ? await deps.loadPostgres()
+      : (await import('@prisma/orm-postgres/runtime')).default;
 
     const dbUrl = url ?? process.env.DATABASE_URL;
     let poolMax = 5;
