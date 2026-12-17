@@ -25,7 +25,7 @@ export function CollectionCreateForm({
       className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-6 shadow-sm"
       onSubmit={onSubmit}
     >
-      <div className="mb-5 grid h-10 w-10 place-items-center rounded-lg border border-blue-200 bg-[var(--blue-soft)] text-[var(--blue)]">
+      <div className="mb-5 grid h-10 w-10 place-items-center rounded-lg border border-[var(--border)] bg-[var(--blue-soft)] text-[var(--blue)]">
         <FolderPlus size={18} />
       </div>
       <div className="mb-6">

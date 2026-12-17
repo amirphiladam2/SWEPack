@@ -51,8 +51,8 @@ export default function ForgotPasswordPage() {
               required
             />
           </label>
-          {message && <p className="mt-4 rounded-lg bg-green-50 p-3 text-xs text-green-700" role="status">{message}</p>}
-          {error && <p className="mt-4 rounded-lg bg-red-50 p-3 text-xs text-red-700" role="alert">{error}</p>}
+          {message && <p className="mt-4 rounded-lg border border-[var(--status-success-border)] bg-[var(--status-success-bg)] p-3 text-xs text-[var(--status-success-text)]" role="status">{message}</p>}
+          {error && <p className="mt-4 rounded-lg border border-[var(--status-error-border)] bg-[var(--status-error-bg)] p-3 text-xs text-[var(--status-error-text)]" role="alert">{error}</p>}
           <button className="mt-6 h-10 w-full rounded-lg bg-[var(--blue)] px-4 text-xs font-semibold text-white hover:opacity-90" disabled={isSubmitting}>
             {isSubmitting ? "Sending…" : "Send reset instructions"}
           </button>

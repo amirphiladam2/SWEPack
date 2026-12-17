@@ -169,7 +169,7 @@ export default function CollectionsPage() {
               </span>
               <Link
                 className="inline-flex h-10 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] px-4 text-xs font-semibold hover:bg-[var(--surface-muted)]"
-                href="/"
+                href="/resources"
               >
                 Browse resources <ArrowUpRight size={15} />
               </Link>

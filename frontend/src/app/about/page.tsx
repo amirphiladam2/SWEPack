@@ -32,13 +32,13 @@ const values = [
 export default function AboutPage() {
   return (
     <main className="page-shell flex-1">
-      <section className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-6 py-12 sm:px-10 sm:py-16">
+      <section className="border-b border-[var(--border)] pt-2 pb-10 sm:pt-4 sm:pb-12">
         <div className="max-w-3xl">
           <p className="eyebrow mb-4">About SWEPack</p>
-          <h1 className="mb-5 font-[family-name:var(--font-geist)] text-[clamp(2.5rem,5vw,4.25rem)] font-bold leading-[1.02] tracking-[-0.055em]">
+          <h1 className="mb-5 font-[family-name:var(--font-geist)] text-[clamp(2.25rem,5vw,3.75rem)] font-semibold leading-[1.05] tracking-[-0.045em]">
             Good resources make better work possible.
           </h1>
-          <p className="max-w-2xl text-[15px] leading-7 text-[var(--muted)]">
+          <p className="max-w-2xl text-[15px] leading-7 text-[var(--muted)] sm:text-base">
             SWEPack is a community-built library for discovering and sharing
             useful resources in software engineering. We bring worthwhile finds
             together so developers can spend less time searching and more time

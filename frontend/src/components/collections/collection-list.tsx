@@ -19,10 +19,10 @@ export function CollectionList({ collections, isLoading, error, onDelete }: Prop
         <h2 className="text-lg font-bold tracking-tight">Your collections</h2>
       </div>
       {error && (
-        <div className="mb-3 flex flex-col gap-3 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700 sm:flex-row sm:items-center sm:justify-between" role="alert">
+        <div className="mb-3 flex flex-col gap-3 rounded-lg border border-[var(--status-error-border)] bg-[var(--status-error-bg)] p-3 text-xs text-[var(--status-error-text)] sm:flex-row sm:items-center sm:justify-between" role="alert">
           <p>{error}</p>
           {error.startsWith("Sign in") && (
-            <Link href="/login" className="inline-flex h-9 items-center justify-center rounded-lg border border-red-200 bg-white px-3 font-semibold">
+            <Link href="/login" className="inline-flex h-9 items-center justify-center rounded-lg border border-[var(--status-error-border)] bg-[var(--surface)] px-3 font-semibold text-[var(--foreground)]">
               Sign in
             </Link>
           )}

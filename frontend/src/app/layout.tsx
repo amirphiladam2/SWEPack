@@ -54,11 +54,23 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en">
-      <body className={`min-h-full ${geist.variable}`}>
+    <html
+      lang="en"
+      data-theme="dark"
+      suppressHydrationWarning
+      className={geist.variable}
+    >
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{var t=localStorage.getItem("swepack-theme");if(t==="light"||t==="dark"){document.documentElement.dataset.theme=t;}}catch(e){}})();`,
+          }}
+        />
+      </head>
+      <body className="min-h-full text-[var(--foreground)] transition-colors duration-150">
         <QueryProvider>
           <AuthSessionProvider>
-            <div className="app-shell flex min-h-screen flex-col text-[var(--text)]">
+            <div className="app-shell flex min-h-screen flex-col text-[var(--foreground)]">
               <Navbar />
               <div className="flex flex-1 flex-col">{children}</div>
               <SiteFooter />
