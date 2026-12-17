@@ -1,4 +1,15 @@
-import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Headers,
+  HttpCode,
+  HttpStatus,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { AuthService } from './auth.service';
@@ -10,6 +21,8 @@ import type { AuthenticatedUser } from './interfaces/authenticated-user.interfac
 import { GithubOAuthService } from './github-oauth.service';
 import { GithubExchangeDto } from './dto/github-exchange.dto';
 import { FirebaseTokenDto } from './dto/firebase-token.dto';
+import { DeleteAccountDto } from './dto/delete-account.dto';
+import { RecoverAccountDeletionDto } from './dto/recover-account-deletion.dto';
 
 @Controller('auth')
 export class AuthController {
@@ -39,19 +52,44 @@ export class AuthController {
     return this.authService.logout(user.userId);
   }
 
-  @Get('deletion-request')
-  @UseGuards(JwtAuthGuard)
-  getAccountDeletionRequest(@Req() request: Request) {
+  @Post('account/deletion-intent')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(ThrottlerGuard, JwtAuthGuard)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  prepareAccountDeletionRecovery(
+    @Req() request: Request,
+    @Body() dto: DeleteAccountDto,
+  ) {
     const user = request.user as AuthenticatedUser;
-    return this.authService.getAccountDeletionRequest(user.userId);
+    return this.authService.prepareAccountDeletionRecovery(
+      user.userId,
+      dto.confirmed,
+    );
   }
 
-  @Post('deletion-request')
+  @Delete('account')
+  @HttpCode(HttpStatus.OK)
   @UseGuards(ThrottlerGuard, JwtAuthGuard)
-  @Throttle({ default: { limit: 3, ttl: 60_000 } })
-  requestAccountDeletion(@Req() request: Request) {
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  deleteAccount(
+    @Req() request: Request,
+    @Body() dto: DeleteAccountDto,
+    @Headers('x-deletion-recovery-token') recoveryToken?: string,
+  ) {
     const user = request.user as AuthenticatedUser;
-    return this.authService.requestAccountDeletion(user.userId);
+    return this.authService.deleteAccount(
+      user.userId,
+      dto.confirmed,
+      recoveryToken,
+    );
+  }
+
+  @Post('account/deletion-recovery')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  recoverAccountDeletion(@Body() dto: RecoverAccountDeletionDto) {
+    return this.authService.recoverAccountDeletion(dto.recoveryToken);
   }
 
   @Get('github/authorize')

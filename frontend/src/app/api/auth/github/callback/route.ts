@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   backendApiUrl,
   clearCookieOptions,
+  DELETION_RECOVERY_COOKIE_NAME,
   GITHUB_LINK_COOKIE_NAME,
   GITHUB_STATE_COOKIE_NAME,
   SESSION_COOKIE_NAME,
@@ -114,6 +115,11 @@ export async function GET(request: NextRequest) {
       SESSION_COOKIE_NAME,
       result.accessToken,
       secureCookieOptions(SESSION_MAX_AGE_SECONDS),
+    );
+    response.cookies.set(
+      DELETION_RECOVERY_COOKIE_NAME,
+      "",
+      clearCookieOptions(),
     );
     return response;
   } catch {

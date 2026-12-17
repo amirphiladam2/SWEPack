@@ -8,6 +8,42 @@ import {
 import { Prisma } from '../../generated/prisma/client';
 import { getPrisma8Client } from './db.js';
 
+type AdvisorySqlPlanBuilder = {
+  returnsRow(shape: Record<string, unknown>): { build(): object };
+};
+
+type AdvisoryRawClient = {
+  raw: {
+    sql(strings: TemplateStringsArray): AdvisorySqlPlanBuilder;
+  };
+};
+
+type AdvisoryQueryClient = {
+  query(plan: object): Promise<unknown>;
+};
+
+function isAdvisoryRawClient(value: unknown): value is AdvisoryRawClient {
+  if (typeof value !== 'object' || value === null || !('raw' in value)) {
+    return false;
+  }
+  const raw = value.raw;
+  return (
+    typeof raw === 'object' &&
+    raw !== null &&
+    'sql' in raw &&
+    typeof raw.sql === 'function'
+  );
+}
+
+function isAdvisoryQueryClient(value: unknown): value is AdvisoryQueryClient {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'query' in value &&
+    typeof value.query === 'function'
+  );
+}
+
 function unpackWhere(where: any): any {
   if (!where || typeof where !== 'object') return where;
   const result: any = {};
@@ -1269,6 +1305,7 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
   public readonly githubAccount: Prisma8ModelDelegate;
   public readonly githubOAuthState: Prisma8ModelDelegate;
   public readonly accountDeletionRequest: Prisma8ModelDelegate;
+  public readonly accountDeletionRecovery: Prisma8ModelDelegate;
   public readonly resourceTag: Prisma8ModelDelegate;
 
   constructor() {
@@ -1320,6 +1357,10 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
     this.accountDeletionRequest = new Prisma8ModelDelegate(
       getClient,
       'AccountDeletionRequest',
+    );
+    this.accountDeletionRecovery = new Prisma8ModelDelegate(
+      getClient,
+      'AccountDeletionRecovery',
     );
     this.resourceTag = new Prisma8ModelDelegate(
       getClient,
@@ -1373,17 +1414,54 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
         const getTx = async () => tx;
         const txPrisma = {
           db: tx,
+          acquireAdvisoryXactLock: async (lockKey: number) => {
+            if (!Number.isSafeInteger(lockKey)) {
+              throw new Error('Advisory lock key must be a safe integer.');
+            }
+            const rawOwner = isAdvisoryRawClient(tx)
+              ? tx
+              : isAdvisoryRawClient(db)
+                ? db
+                : null;
+            if (!rawOwner || !isAdvisoryQueryClient(tx)) {
+              throw new Error(
+                'PostgreSQL advisory transaction locking is unavailable.',
+              );
+            }
+            const statement = `SELECT pg_advisory_xact_lock(${lockKey})`;
+            const templateStrings = Object.assign([statement], {
+              raw: [statement],
+            });
+            const plan = rawOwner.raw
+              .sql(templateStrings)
+              .returnsRow({})
+              .build();
+            await tx.query(plan);
+          },
           user: new Prisma8ModelDelegate(getTx, 'User'),
           category: new Prisma8ModelDelegate(getTx, 'Category'),
           tag: new Prisma8ModelDelegate(getTx, 'Tag'),
           resource: new Prisma8ModelDelegate(getTx, 'Resource'),
           collection: new Prisma8ModelDelegate(getTx, 'Collection'),
-          collectionResource: new Prisma8ModelDelegate(getTx, 'CollectionResource'),
+          collectionResource: new Prisma8ModelDelegate(
+            getTx,
+            'CollectionResource',
+          ),
           savedResource: new Prisma8ModelDelegate(getTx, 'SavedResource'),
-          passwordResetToken: new Prisma8ModelDelegate(getTx, 'PasswordResetToken'),
+          passwordResetToken: new Prisma8ModelDelegate(
+            getTx,
+            'PasswordResetToken',
+          ),
           githubAccount: new Prisma8ModelDelegate(getTx, 'GithubAccount'),
           githubOAuthState: new Prisma8ModelDelegate(getTx, 'GithubOAuthState'),
-          accountDeletionRequest: new Prisma8ModelDelegate(getTx, 'AccountDeletionRequest'),
+          accountDeletionRequest: new Prisma8ModelDelegate(
+            getTx,
+            'AccountDeletionRequest',
+          ),
+          accountDeletionRecovery: new Prisma8ModelDelegate(
+            getTx,
+            'AccountDeletionRecovery',
+          ),
           resourceTag: new Prisma8ModelDelegate(getTx, 'ResourceTag'),
         };
         return arg(txPrisma);

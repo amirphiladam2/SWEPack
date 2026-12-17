@@ -43,6 +43,12 @@ enum AccountDeletionRequestStatus {
   COMPLETED
 }
 
+enum AccountDeletionRecoveryStatus {
+  STARTED
+  FIREBASE_DELETED
+  COMPLETED
+}
+
 model User {
   id           String   @id @default(cuid())
   name         String
@@ -73,6 +79,25 @@ model AccountDeletionRequest {
   user        User                         @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([status, requestedAt])
+}
+
+model AccountDeletionRecovery {
+  id          String                        @id @default(cuid())
+  tokenHash   String                        @unique
+  userId      String                        @unique
+  firebaseUid String?
+  email       String?
+  userRole    UserRole                      @default(USER)
+  status      AccountDeletionRecoveryStatus @default(STARTED)
+  expiresAt   DateTime
+  lockUntil   DateTime                      @default(now())
+  lastError   String?
+  completedAt DateTime?
+  createdAt   DateTime                      @default(now())
+  updatedAt   DateTime                      @updatedAt
+
+  @@index([status, expiresAt])
+  @@index([userRole, status, lockUntil, expiresAt])
 }
 
 model GithubAccount {

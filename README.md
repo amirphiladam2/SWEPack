@@ -219,7 +219,7 @@ The backend exposes a REST API. Authenticated routes require a valid JWT; admini
 | --- | --- |
 | Health | `GET /health` |
 | Authentication | Firebase email/password sign-up and sign-in; `POST /auth/login` migrates existing credentials, `POST /auth/firebase/exchange` exchanges Firebase ID tokens, `POST /auth/logout`, `GET /auth/me`; GitHub OAuth initiation/exchange is mediated by the frontend |
-| Account deletion | `GET /auth/deletion-request`, `POST /auth/deletion-request` (authenticated; submission creates a request for review and does not immediately delete account data) |
+| Account deletion | `POST /auth/account/deletion-intent` (authenticated; prepares a 24-hour recovery token), `DELETE /auth/account` (authenticated; immediately deletes Firebase and PostgreSQL account data), `POST /auth/account/deletion-recovery` (token-authenticated via proxy cookie; completes interrupted deletion) |
 | Password reset | `POST /auth/forgot-password`, `POST /auth/reset-password` (when enabled) |
 | Resources | `GET /resources`, `GET /resources/:id`, `POST /resources`, `POST /resources/metadata`, `GET /resources/mine`, `GET /resources/saved` |
 | Resource actions | `POST /resources/:id/save`, `DELETE /resources/:id/save`, `PATCH /resources/:id`, `DELETE /resources/:id` |

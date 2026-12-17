@@ -1,4 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { isTransientConnectionError, PrismaService } from './prisma.service';
 
 describe('PrismaService', () => {
@@ -1569,6 +1571,194 @@ describe('PrismaService', () => {
         { where: { collectionId: 'c1', resourceId: 'r2' }, payload: { sortOrder: 15 } },
       ]);
       expect(rows.map((r) => r.sortOrder)).toEqual([6, 15]);
+    });
+  });
+
+  describe('AccountDeletionRecovery Prisma Compute compatibility', () => {
+    it('exposes accountDeletionRecovery delegate on root service and transaction clients', async () => {
+      const rootCollection = {
+        where: jest.fn().mockReturnThis(),
+        first: jest.fn().mockResolvedValue({
+          id: 'rec-root',
+          userId: 'user-1',
+          status: 'STARTED',
+        }),
+      };
+      const txCollection = {
+        where: jest.fn().mockReturnThis(),
+        forUpdate: jest.fn().mockReturnThis(),
+        first: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue({
+          id: 'rec-tx',
+          userId: 'user-1',
+          status: 'STARTED',
+        }),
+      };
+
+      jest.spyOn(service, 'getDb').mockResolvedValue({
+        orm: {
+          public: {
+            AccountDeletionRecovery: rootCollection,
+          },
+        },
+        transaction: async (cb: (tx: any) => Promise<any>) =>
+          cb({
+            orm: {
+              public: {
+                AccountDeletionRecovery: txCollection,
+              },
+            },
+          }),
+      });
+
+      const found = await service.accountDeletionRecovery.findUnique({
+        where: { userId: 'user-1' },
+      });
+      expect(found).toEqual({
+        id: 'rec-root',
+        userId: 'user-1',
+        status: 'STARTED',
+      });
+
+      const upserted = await service.$transaction(async (tx: any) => {
+        return tx.accountDeletionRecovery.upsert({
+          where: { userId: 'user-1' },
+          create: {
+            tokenHash: 'hash-1',
+            userId: 'user-1',
+            status: 'STARTED',
+            expiresAt: new Date('2026-12-12T00:00:00.000Z'),
+            lockUntil: new Date(0),
+          },
+          update: {
+            tokenHash: 'hash-1',
+          },
+        });
+      });
+
+      expect(upserted).toEqual({
+        id: 'rec-tx',
+        userId: 'user-1',
+        status: 'STARTED',
+      });
+      expect(txCollection.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('executes acquireAdvisoryXactLock on the active transaction connection and validates arguments', async () => {
+      const dbQuery = jest.fn();
+      const txQuery = jest.fn().mockResolvedValue([]);
+      const builtPlan = { kind: 'advisory-lock-plan' };
+      const build = jest.fn().mockReturnValue(builtPlan);
+      const returnsRow = jest.fn().mockReturnValue({ build });
+      const sql = jest.fn().mockReturnValue({ returnsRow });
+
+      jest.spyOn(service, 'getDb').mockResolvedValue({
+        raw: { sql },
+        query: dbQuery,
+        transaction: async (cb: (tx: any) => Promise<any>) =>
+          cb({
+            query: txQuery,
+            orm: { public: {} },
+          }),
+      });
+
+      await service.$transaction(async (tx: any) => {
+        await tx.acquireAdvisoryXactLock(739104218);
+      });
+
+      expect(sql).toHaveBeenCalledTimes(1);
+      expect(sql.mock.calls[0][0][0]).toBe(
+        'SELECT pg_advisory_xact_lock(739104218)',
+      );
+      expect(returnsRow).toHaveBeenCalledWith({});
+      expect(txQuery).toHaveBeenCalledWith(builtPlan);
+      expect(dbQuery).not.toHaveBeenCalled();
+
+      await expect(
+        service.$transaction(async (tx: any) => {
+          await tx.acquireAdvisoryXactLock(Number.NaN);
+        }),
+      ).rejects.toThrow('Advisory lock key must be a safe integer.');
+
+      jest.spyOn(service, 'getDb').mockResolvedValue({
+        transaction: async (cb: (tx: any) => Promise<any>) =>
+          cb({
+            orm: { public: {} },
+          }),
+      });
+
+      await expect(
+        service.$transaction(async (tx: any) => {
+          await tx.acquireAdvisoryXactLock(739104218);
+        }),
+      ).rejects.toThrow('PostgreSQL advisory transaction locking is unavailable.');
+    });
+
+    it('includes generated cuid2 id and timestamp defaults for AccountDeletionRecovery in contract.json', () => {
+      const contract = JSON.parse(
+        readFileSync(resolve(__dirname, './contract.json'), 'utf8'),
+      ) as {
+        roots: Record<string, unknown>;
+        execution: {
+          mutations: {
+            defaults: Array<{
+              ref: { entry: string; field: string; namespace: string };
+              onCreate?: { id: string; kind: string };
+              onUpdate?: { id: string; kind: string };
+            }>;
+          };
+        };
+      };
+
+      expect(contract.roots).toHaveProperty('AccountDeletionRecovery');
+      const defaults = contract.execution.mutations.defaults.filter(
+        (d) => d.ref.entry === 'AccountDeletionRecovery',
+      );
+      expect(defaults).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            ref: expect.objectContaining({
+              entry: 'AccountDeletionRecovery',
+              field: 'id',
+            }),
+            onCreate: expect.objectContaining({ id: 'cuid2', kind: 'generator' }),
+          }),
+          expect.objectContaining({
+            ref: expect.objectContaining({
+              entry: 'AccountDeletionRecovery',
+              field: 'createdAt',
+            }),
+            onCreate: expect.objectContaining({
+              id: 'timestampNow',
+              kind: 'generator',
+            }),
+          }),
+          expect.objectContaining({
+            ref: expect.objectContaining({
+              entry: 'AccountDeletionRecovery',
+              field: 'lockUntil',
+            }),
+            onCreate: expect.objectContaining({
+              id: 'timestampNow',
+              kind: 'generator',
+            }),
+          }),
+          expect.objectContaining({
+            ref: expect.objectContaining({
+              entry: 'AccountDeletionRecovery',
+              field: 'updatedAt',
+            }),
+            onCreate: expect.objectContaining({
+              id: 'timestampNow',
+              kind: 'generator',
+            }),
+            onUpdate: expect.objectContaining({
+              id: 'timestampNow',
+              kind: 'generator',
+            }),
+          }),
+        ]),
+      );
     });
   });
 });

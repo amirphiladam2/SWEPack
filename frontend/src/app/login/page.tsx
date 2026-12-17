@@ -7,10 +7,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronRight } from "lucide-react";
 import { FaGithub } from "react-icons/fa";
+import { PendingDeletionRecoveryCard } from "@/components/account/pending-deletion-recovery-card";
 import { useAuthSession } from "@/components/providers/auth-session-provider";
 import {
   ApiError,
+  clearPendingAccountDeletion,
+  hasPendingAccountDeletionRecovery,
   login,
+  recoverAccountDeletion,
   register,
   startGithubLogin,
 } from "@/lib/api";
@@ -23,6 +27,7 @@ export default function LoginPage() {
     isReady,
     error: sessionError,
     refresh,
+    clearSession,
   } = useAuthSession();
   const [mode, setMode] = useState<"login" | "register">("login");
   const [error, setError] = useState("");
@@ -30,18 +35,78 @@ export default function LoginPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isGithubLoading, setIsGithubLoading] = useState(false);
   const [oauthState, setOauthState] = useState("");
+  const [hasPendingRecovery, setHasPendingRecovery] = useState(false);
+  const [isRecovering, setIsRecovering] = useState(false);
+  const [recoveryError, setRecoveryError] = useState("");
+  const [recoveryNotice, setRecoveryNotice] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    void hasPendingAccountDeletionRecovery().then((pending) => {
+      if (active) {
+        setHasPendingRecovery(pending);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleResumeAccountDeletion() {
+    if (isRecovering) {
+      return;
+    }
+    setIsRecovering(true);
+    setRecoveryError("");
+    setRecoveryNotice("");
+    try {
+      const result = await recoverAccountDeletion();
+      setHasPendingRecovery(false);
+      clearSession();
+      queryClient.clear();
+      setSuccess(
+        result.alreadyCompleted
+          ? "Your account has already been permanently deleted."
+          : "Your account has been permanently deleted.",
+      );
+    } catch (requestError) {
+      if (
+        requestError instanceof ApiError &&
+        (requestError.status === 401 || requestError.status === 404)
+      ) {
+        setHasPendingRecovery(false);
+        setRecoveryNotice(
+          "Your deletion recovery credential has expired or could not be verified. Sign in again to check your account status, or contact support if you already lost sign-in access.",
+        );
+      } else {
+        setRecoveryError(
+          requestError instanceof ApiError
+            ? requestError.message
+            : "We couldn't complete your account deletion yet. Please try again.",
+        );
+      }
+    } finally {
+      setIsRecovering(false);
+    }
+  }
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const nextOauthState = params.get("oauth") ?? "";
     const logoutFailed = params.get("logout") === "failed";
+    const accountDeleted = params.get("deleted") === "1";
+    if (nextOauthState === "success") {
+      clearPendingAccountDeletion();
+    }
     const timeout = window.setTimeout(() => {
       setOauthState(nextOauthState);
       if (logoutFailed) {
         setError("You were signed out on this device, but the server could not revoke the session.");
+      } else if (accountDeleted) {
+        setSuccess("Your account has been permanently deleted.");
       }
     }, 0);
-    if (params.has("oauth") || params.has("logout")) {
+    if (params.has("oauth") || params.has("logout") || params.has("deleted")) {
       window.history.replaceState({}, "", window.location.pathname);
     }
     return () => window.clearTimeout(timeout);
@@ -177,6 +242,15 @@ export default function LoginPage() {
         <strong className="text-[var(--text)]">
           {mode === "login" ? "Sign in" : "Create account"}
         </strong>
+      </div>
+      <div className="mt-6">
+        <PendingDeletionRecoveryCard
+          hasPendingRecovery={hasPendingRecovery}
+          isRecovering={isRecovering}
+          onResumeDeletion={() => void handleResumeAccountDeletion()}
+          recoveryError={recoveryError}
+          recoveryNotice={recoveryNotice}
+        />
       </div>
       <div className="grid items-start gap-10 py-12 lg:grid-cols-[1fr_420px] lg:py-20">
         <div className="max-w-lg">
