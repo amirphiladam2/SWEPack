@@ -1,10 +1,9 @@
 "use client";
 
-import { FormEvent, useState } from "react";
-import { useEffect } from "react";
+import { FormEvent, Suspense, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronRight } from "lucide-react";
 import { FaGithub } from "react-icons/fa";
 import { PendingDeletionRecoveryCard } from "@/components/account/pending-deletion-recovery-card";
@@ -19,7 +18,11 @@ import {
   startGithubLogin,
 } from "@/lib/api";
 
-export default function LoginPage() {
+function LoginFormContent({
+  initialMode,
+}: {
+  initialMode: "login" | "register";
+}) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const {
@@ -29,7 +32,7 @@ export default function LoginPage() {
     refresh,
     clearSession,
   } = useAuthSession();
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const [mode, setMode] = useState<"login" | "register">(initialMode);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -207,7 +210,7 @@ export default function LoginPage() {
           </p>
           {oauthState && oauthMessages[oauthState] && (
             <p
-              className={`mt-3 rounded-lg p-3 text-xs ${["success", "linked"].includes(oauthState) ? "bg-green-50 text-green-800" : "bg-amber-50 text-amber-800"}`}
+              className={`mt-3 rounded-lg border p-3 text-xs ${["success", "linked"].includes(oauthState) ? "border-[var(--status-success-border)] bg-[var(--status-success-bg)] text-[var(--status-success-text)]" : "border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] text-[var(--status-warning-text)]"}`}
               role="status"
             >
               {oauthMessages[oauthState]}
@@ -216,7 +219,7 @@ export default function LoginPage() {
           <div className="mt-6 flex flex-col justify-center gap-2 sm:flex-row">
             <Link
               className="inline-flex h-10 items-center justify-center rounded-lg bg-[var(--blue)] px-4 text-xs font-semibold text-white hover:opacity-90"
-              href="/"
+              href="/resources"
             >
               Browse resources
             </Link>
@@ -299,7 +302,7 @@ export default function LoginPage() {
             </>
           )}
           {oauthState && oauthMessages[oauthState] && (
-            <p className={`mb-4 rounded-lg p-3 text-xs ${["success", "linked"].includes(oauthState) ? "bg-green-50 text-green-800" : "bg-amber-50 text-amber-800"}`} role="status">
+            <p className={`mb-4 rounded-lg border p-3 text-xs ${["success", "linked"].includes(oauthState) ? "border-[var(--status-success-border)] bg-[var(--status-success-bg)] text-[var(--status-success-text)]" : "border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] text-[var(--status-warning-text)]"}`} role="status">
               {oauthMessages[oauthState]}
             </p>
           )}
@@ -349,14 +352,14 @@ export default function LoginPage() {
             </label>
           )}
           {sessionError && (
-            <p className="mt-4 rounded-lg bg-amber-50 p-3 text-xs text-amber-800" role="status">
+            <p className="mt-4 rounded-lg border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] p-3 text-xs text-[var(--status-warning-text)]" role="status">
               {sessionError}
             </p>
           )}
-          {error && <p className="mt-4 rounded-lg bg-red-50 p-3 text-xs text-red-700" role="alert">{error}</p>}
-          {success && <p className="mt-4 rounded-lg bg-green-50 p-3 text-xs text-green-700" role="status">{success}</p>}
+          {error && <p className="mt-4 rounded-lg border border-[var(--status-error-border)] bg-[var(--status-error-bg)] p-3 text-xs text-[var(--status-error-text)]" role="alert">{error}</p>}
+          {success && <p className="mt-4 rounded-lg border border-[var(--status-success-border)] bg-[var(--status-success-bg)] p-3 text-xs text-[var(--status-success-text)]" role="status">{success}</p>}
           <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <Link className="inline-flex h-10 items-center justify-center rounded-lg border border-[var(--line)] px-4 text-xs font-semibold hover:bg-[var(--surface-muted)]" href="/">
+            <Link className="inline-flex h-10 items-center justify-center rounded-lg border border-[var(--line)] px-4 text-xs font-semibold hover:bg-[var(--surface-muted)]" href="/resources">
               Back to resources
             </Link>
             <button className="inline-flex h-10 items-center justify-center rounded-lg bg-[var(--blue)] px-4 text-xs font-semibold text-white hover:opacity-90" disabled={isSubmitting}>
@@ -388,5 +391,24 @@ export default function LoginPage() {
         </form>
       </div>
     </main>
+  );
+}
+
+function LoginPageWithParams() {
+  const searchParams = useSearchParams();
+  const initialMode =
+    searchParams.get("mode") === "register" ? "register" : "login";
+  return <LoginFormContent key={initialMode} initialMode={initialMode} />;
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="mx-auto w-full max-w-[1000px] flex-1 px-5 py-8 sm:px-8 sm:py-10" />
+      }
+    >
+      <LoginPageWithParams />
+    </Suspense>
   );
 }

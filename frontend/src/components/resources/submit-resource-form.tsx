@@ -295,17 +295,17 @@ export function SubmitResourceForm() {
         Every resource is reviewed before it appears in the public library.
       </p>
       {status === "success" && (
-        <p className="mt-4 rounded-lg bg-green-50 p-3 text-xs text-green-700" role="status">
+        <p className="mt-4 rounded-lg border border-[var(--status-success-border)] bg-[var(--status-success-bg)] p-3 text-xs text-[var(--status-success-text)]" role="status">
           {successMessage}
         </p>
       )}
       {status === "error" && (
-        <p className="mt-4 rounded-lg bg-red-50 p-3 text-xs text-red-700" role="alert">
+        <p className="mt-4 rounded-lg border border-[var(--status-error-border)] bg-[var(--status-error-bg)] p-3 text-xs text-[var(--status-error-text)]" role="alert">
           {error}
         </p>
       )}
       <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-        <Link className="inline-flex h-10 items-center justify-center rounded-lg border border-[var(--line)] px-4 text-xs font-semibold hover:bg-[var(--surface-muted)]" href="/">
+        <Link className="inline-flex h-10 items-center justify-center rounded-lg border border-[var(--line)] px-4 text-xs font-semibold hover:bg-[var(--surface-muted)]" href="/resources">
           Back to resources
         </Link>
         <button

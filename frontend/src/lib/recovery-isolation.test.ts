@@ -132,6 +132,7 @@ export async function load(url, context, nextLoad) {
           h().effects.push(fn);
         }
         export function useCallback(fn) { return fn; }
+        export function Suspense({ children }) { return children; }
         export default { createElement: (type, props, ...children) => ({ type, props: { ...props, children } }) };
       \`,
     };
@@ -162,7 +163,7 @@ export async function load(url, context, nextLoad) {
     return {
       format: "module",
       shortCircuit: true,
-      source: 'export function useRouter() { return { replace: () => {}, push: () => {} }; } export function usePathname() { return "/account"; }',
+      source: 'export function useRouter() { return { replace: () => {}, push: () => {} }; } export function usePathname() { return "/account"; } export function useSearchParams() { return new URLSearchParams(globalThis.window?.location?.search ?? ""); }',
     };
   }
   if (url === nextLinkShimUrl) {
@@ -377,10 +378,24 @@ describe("Account recovery cross-user isolation and client marker cleanup", () =
         headers: { "Content-Type": "application/json" },
       })) as typeof fetch;
 
+    const runEffectsFor = (node: unknown) => {
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) {
+        for (const child of node) runEffectsFor(child);
+        return;
+      }
+      const el = node as { type?: unknown; props?: Record<string, unknown> };
+      if (typeof el.type === "function") {
+        runEffectsFor((el.type as (p: Record<string, unknown>) => unknown)(el.props ?? {}));
+        return;
+      }
+      if (el.props?.children) runEffectsFor(el.props.children);
+    };
+
     // Failed GitHub OAuth preserves marker
     setPendingAccountDeletion("2099-01-01T00:00:00.000Z");
     (window.location as { search: string }).search = "?oauth=failed";
-    LoginPage();
+    runEffectsFor(LoginPage());
     for (const effect of harness.effects) effect();
     assert.ok(storageMap.has(PENDING_DELETION_STORAGE_KEY));
 
@@ -389,7 +404,7 @@ describe("Account recovery cross-user isolation and client marker cleanup", () =
     harness.stateIndex = 0;
     harness.effects = [];
     (window.location as { search: string }).search = "?oauth=linked";
-    LoginPage();
+    runEffectsFor(LoginPage());
     for (const effect of harness.effects) effect();
     assert.ok(storageMap.has(PENDING_DELETION_STORAGE_KEY));
 
@@ -398,7 +413,7 @@ describe("Account recovery cross-user isolation and client marker cleanup", () =
     harness.stateIndex = 0;
     harness.effects = [];
     (window.location as { search: string }).search = "?oauth=success";
-    LoginPage();
+    runEffectsFor(LoginPage());
     for (const effect of harness.effects) effect();
     assert.equal(storageMap.has(PENDING_DELETION_STORAGE_KEY), false);
   });

@@ -16,6 +16,7 @@ export type Resource = {
   type: string;
   saved: boolean;
   tags: string[];
+  logoUrl?: string;
   previewUrl?: string;
 };
 
@@ -45,7 +46,8 @@ export function toResourceViewModel(
     type: resource.type,
     saved: savedIds.has(resource.id),
     tags: resource.tags.map(({ tag }) => tag.name),
-    previewUrl: resource.previewImageUrl ?? resource.logoUrl ?? undefined,
+    logoUrl: resource.logoUrl ?? undefined,
+    previewUrl: resource.previewImageUrl ?? undefined,
   };
 }
 

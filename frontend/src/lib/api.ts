@@ -173,13 +173,26 @@ export async function login(input: LoginInput) {
 }
 
 export async function logout() {
-  const result = await request<{ message: string }>(
-    "/auth/logout",
-    { method: "POST" },
-    true,
-  );
+  let result: { message: string };
+  try {
+    result = await request<{ message: string }>(
+      "/auth/logout",
+      { method: "POST" },
+      true,
+    );
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      const firebaseAuth = getInitializedFirebaseAuth();
+      if (firebaseAuth) {
+        await signOut(firebaseAuth).catch(() => undefined);
+      }
+    }
+    throw error;
+  }
   const firebaseAuth = getInitializedFirebaseAuth();
-  if (firebaseAuth) await signOut(firebaseAuth);
+  if (firebaseAuth) {
+    await signOut(firebaseAuth).catch(() => undefined);
+  }
   return result;
 }
 

@@ -1,37 +1,91 @@
 @import "tailwindcss";
 
-:root {
-  --bg: #F8FAFC;
-  --surface: #FFFFFF;
-  --surface-muted: #F1F5F9;
-  --border: #E2E8F0;
-  --text: #0F172A;
-  --text-muted: #526077;
-  --accent: #4F46E5;
-  --brand-ink: #000000;
+:root,
+html[data-theme="dark"] {
+  --background: #080D20;
+  --background-secondary: #0B1120;
+  --surface: #10182B;
+  --surface-elevated: #151E32;
+
+  --foreground: #F5F6FA;
+  --foreground-secondary: #A5ADBF;
+  --foreground-muted: #737F96;
+
+  --primary: #2563EB;
+  --primary-hover: #3B82F6;
+  --primary-foreground: #FFFFFF;
+
+  --border: #222C40;
+  --border-hover: #35435D;
+
+  /* Semantic tokens used across internal routes */
+  --bg: var(--background);
+  --surface-muted: var(--surface-elevated);
+  --text: var(--foreground);
+  --text-muted: var(--foreground-secondary);
+  --muted: var(--foreground-secondary);
+  --accent: var(--primary);
+  --brand-ink: var(--foreground);
   --line: var(--border);
-  --line-strong: #CBD5E1;
-  --muted: var(--text-muted);
-  --blue: var(--accent);
-  --blue-soft: #EEF2FF;
-  --header: rgb(248 250 252 / 84%);
+  --line-strong: var(--border-hover);
+  --blue: var(--primary);
+  --blue-soft: color-mix(in srgb, var(--primary) 16%, transparent);
+  --header: rgb(8 13 32 / 84%);
+  --hero-glow: radial-gradient(ellipse 65% 58% at 50% 28%, rgb(37 99 235 / 16%), transparent 76%);
+  --page-gradient: radial-gradient(ellipse 78% 440px at 50% 0%, rgb(37 99 235 / 16%), transparent 76%);
+  --status-error-bg: rgb(239 68 68 / 12%);
+  --status-error-border: rgb(248 113 113 / 28%);
+  --status-error-text: #FCA5A5;
+  --status-success-bg: rgb(34 197 94 / 12%);
+  --status-success-border: rgb(74 222 128 / 28%);
+  --status-success-text: #86EFAC;
+  --status-warning-bg: rgb(245 158 11 / 12%);
+  --status-warning-border: rgb(251 191 36 / 28%);
+  --status-warning-text: #FDE68A;
+  color-scheme: dark;
 }
 
-html[data-theme="dark"] {
-  --bg: #0B0F19;
-  --surface: #131A2A;
-  --surface-muted: #1B2436;
-  --border: #222C42;
-  --text: #E6EAF2;
-  --text-muted: #8B96AD;
-  --accent: #4F46E5;
-  --brand-ink: #E6EAF2;
+html[data-theme="light"] {
+  --background: #F8FAFC;
+  --background-secondary: #F1F5F9;
+  --surface: #FFFFFF;
+  --surface-elevated: #F1F5F9;
+
+  --foreground: #0F172A;
+  --foreground-secondary: #475569;
+  --foreground-muted: #64748B;
+
+  --primary: #2563EB;
+  --primary-hover: #1D4ED8;
+  --primary-foreground: #FFFFFF;
+
+  --border: #E2E8F0;
+  --border-hover: #CBD5E1;
+
+  --bg: var(--background);
+  --surface-muted: var(--surface-elevated);
+  --text: var(--foreground);
+  --text-muted: var(--foreground-secondary);
+  --muted: var(--foreground-secondary);
+  --accent: var(--primary);
+  --brand-ink: var(--foreground);
   --line: var(--border);
-  --line-strong: #34405A;
-  --muted: var(--text-muted);
-  --blue: var(--accent);
-  --blue-soft: #1D2342;
-  --header: rgb(11 15 25 / 84%);
+  --line-strong: var(--border-hover);
+  --blue: var(--primary);
+  --blue-soft: #EFF6FF;
+  --header: rgb(248 250 252 / 86%);
+  --hero-glow: radial-gradient(ellipse 65% 55% at 50% 18%, rgb(37 99 235 / 8%), transparent 76%);
+  --page-gradient: radial-gradient(ellipse 78% 360px at 50% 0%, rgb(37 99 235 / 7%), transparent 76%);
+  --status-error-bg: #FEF2F2;
+  --status-error-border: #FECACA;
+  --status-error-text: #B91C1C;
+  --status-success-bg: #F0FDF4;
+  --status-success-border: #BBF7D0;
+  --status-success-text: #15803D;
+  --status-warning-bg: #FFFBEB;
+  --status-warning-border: #FDE68A;
+  --status-warning-text: #B45309;
+  color-scheme: light;
 }
 
 @layer base {
@@ -41,14 +95,15 @@ html[data-theme="dark"] {
 
   html {
     font-size: 16px;
+    background-color: var(--background);
   }
 
   body {
     margin: 0;
     min-width: 320px;
-    background: var(--bg);
-    color: var(--text);
-    font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-geist), Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
@@ -71,22 +126,31 @@ html[data-theme="dark"] {
   }
 
   :focus-visible {
-    outline: 3px solid color-mix(in srgb, var(--blue) 32%, transparent);
+    outline: 2px solid var(--primary-hover);
     outline-offset: 2px;
   }
 }
 
 @layer components {
-  .app-shell { background: var(--bg); }
-  .page-shell { width: 100%; max-width: 1200px; margin-inline: auto; padding: 2rem 1.25rem 3rem; }
-  .eyebrow { color: var(--blue); font-size: .6875rem; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; }
-  .surface-card { border: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 94%, transparent); box-shadow: 0 18px 45px -30px color-mix(in srgb, var(--text) 45%, transparent); }
-  .primary-action { background: var(--blue); box-shadow: 0 8px 16px -12px var(--blue); }
-  .primary-action:hover { background: color-mix(in srgb, var(--blue) 88%, black); }
-  .input-field { border: 1px solid var(--line); background: var(--surface); transition: border-color .18s ease, box-shadow .18s ease; }
-  .input-field:focus-within, .input-field:focus { border-color: var(--blue); box-shadow: 0 0 0 4px color-mix(in srgb, var(--blue) 14%, transparent); }
+  .app-shell {
+    background-color: var(--background);
+    background-image: var(--page-gradient);
+    background-repeat: no-repeat;
+    background-position: top center;
+  }
+  .page-shell { width: 100%; max-width: 1440px; margin-inline: auto; padding: 2rem 1.25rem 3rem; }
+  .eyebrow { color: var(--primary-hover); font-size: .6875rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+  .surface-card { border: 1px solid var(--border); background: var(--surface); }
+  .primary-action { background: var(--primary); color: var(--primary-foreground); transition: background-color 150ms ease; }
+  .primary-action:hover { background: var(--primary-hover); }
+  .input-field { border: 1px solid var(--border); background: var(--surface); transition: border-color .18s ease, box-shadow .18s ease; }
+  .input-field:focus-within, .input-field:focus { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 22%, transparent); }
 }
 
 @media (min-width: 640px) {
   .page-shell { padding-inline: 2rem; padding-top: 2.5rem; }
+}
+
+@media (min-width: 1024px) {
+  .page-shell { padding-inline: 3rem; }
 }

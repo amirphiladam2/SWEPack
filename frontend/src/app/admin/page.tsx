@@ -305,7 +305,7 @@ export default function AdminPage() {
     return (
       <div className="mx-auto max-w-xl rounded-xl border border-red-200 bg-red-50 p-8 text-center text-sm text-red-700">
           {error || "Administrator access is required."}
-          <Link className="mt-5 inline-flex h-10 items-center rounded-lg border border-red-200 bg-white px-4 font-semibold" href="/">
+          <Link className="mt-5 inline-flex h-10 items-center rounded-lg border border-red-200 bg-white px-4 font-semibold" href="/resources">
             Back to resources
           </Link>
       </div>

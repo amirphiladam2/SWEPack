@@ -1,35 +1,43 @@
 "use client";
+
 import { useEffect, useState } from "react";
 import { Moon, Sun } from "lucide-react";
 
+type ThemeMode = "dark" | "light";
+
 export function ThemeToggle() {
-  const [isDark, setIsDark] = useState(false);
+  const [theme, setTheme] = useState<ThemeMode>("dark");
+
   useEffect(() => {
-    const savedTheme = localStorage.getItem("swepack-theme") === "dark";
+    const saved = localStorage.getItem("swepack-theme");
+    const nextTheme: ThemeMode = saved === "light" ? "light" : "dark";
     const frame = window.requestAnimationFrame(() => {
-      setIsDark(savedTheme);
-      document.documentElement.dataset.theme = savedTheme ? "dark" : "light";
+      setTheme(nextTheme);
+      document.documentElement.dataset.theme = nextTheme;
     });
     return () => window.cancelAnimationFrame(frame);
   }, []);
+
   function toggle() {
-    const next = !isDark;
-    setIsDark(next);
-    localStorage.setItem("swepack-theme", next ? "dark" : "light");
-    document.documentElement.dataset.theme = next ? "dark" : "light";
+    const nextTheme: ThemeMode = theme === "dark" ? "light" : "dark";
+    setTheme(nextTheme);
+    localStorage.setItem("swepack-theme", nextTheme);
+    document.documentElement.dataset.theme = nextTheme;
   }
+
   return (
     <button
-      className="inline-flex h-9 items-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--text)] transition hover:border-[var(--line-strong)] hover:bg-[var(--surface-muted)]"
+      type="button"
       onClick={toggle}
-      aria-label={`Switch to ${isDark ? "light" : "dark"} theme`}
+      aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+      title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+      className="grid h-9 w-9 place-items-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground-secondary)] transition-colors duration-150 hover:border-[var(--border-hover)] hover:text-[var(--foreground)]"
     >
-      {isDark ? (
-        <Sun size={15} aria-hidden="true" />
+      {theme === "dark" ? (
+        <Sun size={16} aria-hidden="true" />
       ) : (
-        <Moon size={15} aria-hidden="true" />
+        <Moon size={16} aria-hidden="true" />
       )}
-      <span>{isDark ? "Light" : "Dark"}</span>
     </button>
   );
 }

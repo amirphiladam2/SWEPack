@@ -44,11 +44,11 @@ export function ResourceGrid({
   if (error && !resources.length) {
     return (
       <div
-        className="grid min-h-64 place-items-center rounded-xl border border-dashed border-red-200 px-4 text-center"
+        className="grid min-h-64 place-items-center rounded-xl border border-dashed border-[var(--status-error-border)] bg-[var(--status-error-bg)]/50 px-4 text-center"
         role="alert"
       >
         <div>
-          <p className="text-sm text-red-600">{error}</p>
+          <p className="text-sm text-[var(--status-error-text)]">{error}</p>
           <button
             className="mt-4 rounded-lg border border-[var(--line)] px-4 py-2 text-xs font-semibold text-[var(--text)] transition hover:bg-[var(--surface-muted)]"
             type="button"
@@ -88,7 +88,7 @@ export function ResourceGrid({
   return (
     <>
       {error && (
-        <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900" role="status">
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] px-4 py-3 text-xs text-[var(--status-warning-text)]" role="status">
           <span>Showing previously loaded results. {error}</span>
           <button
             className="shrink-0 font-semibold underline"
